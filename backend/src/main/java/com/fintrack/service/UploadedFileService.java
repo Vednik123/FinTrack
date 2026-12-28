@@ -5,6 +5,8 @@ import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.entity.UploadedFile;
 import com.fintrack.enums.FileStatus;
 import com.fintrack.enums.FileType;
+import com.fintrack.exception.BadRequestException;
+import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.ReconciliationJobRepository;
 import com.fintrack.repository.UploadedFileRepository;
 
@@ -47,20 +49,20 @@ public class UploadedFileService {
             Long fileSize) {
 
         if (originalFileName == null || originalFileName.isBlank()) {
-            throw new IllegalArgumentException("File name cannot be empty");
+            throw new BadRequestException("File name cannot be empty");
         }
 
         if (fileType == null) {
-            throw new IllegalArgumentException("File type is required");
+            throw new BadRequestException("File type is required");
         }
 
         if (fileSize == null || fileSize <= 0) {
-            throw new IllegalArgumentException("File size must be greater than zero");
+            throw new BadRequestException("File size must be greater than zero");
         }
 
         ReconciliationJob job = jobRepository.findByIdOptional(jobId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Reconciliation job not found"));
+                        new ResourceNotFoundException("Reconciliation job not found"));
 
         UploadedFile uploadedFile = new UploadedFile();
 

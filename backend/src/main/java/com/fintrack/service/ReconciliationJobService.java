@@ -3,6 +3,7 @@ package com.fintrack.service;
 
 import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.enums.JobStatus;
+import com.fintrack.exception.BadRequestException;
 import com.fintrack.repository.ReconciliationJobRepository;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -37,7 +38,7 @@ public class ReconciliationJobService {
     public ReconciliationJob createJob(String jobName) {
 
         if (jobName == null || jobName.isBlank()) {
-            throw new IllegalArgumentException("Job name cannot be empty");
+            throw new BadRequestException("Job name cannot be empty");
         }
 
         ReconciliationJob job = new ReconciliationJob();

@@ -5,6 +5,9 @@ import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.entity.ReconciliationResult;
 import com.fintrack.enums.JobStatus;
 import com.fintrack.enums.ReconciliationStatus;
+import com.fintrack.exception.BadRequestException;
+import com.fintrack.exception.ConflictException;
+import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.ReconciliationJobRepository;
 import com.fintrack.repository.ReconciliationResultRepository;
 
@@ -45,7 +48,7 @@ public class ReconciliationService {
         ReconciliationJob job = getJobOrThrow(jobId);
 
         if (job.getStatus() != JobStatus.QUEUED) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Only queued jobs can be started");
         }
 
@@ -68,7 +71,7 @@ public class ReconciliationService {
         ReconciliationJob job = getJobOrThrow(jobId);
 
         if (job.getStatus() != JobStatus.PROCESSING) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Only processing jobs can be completed");
         }
 
@@ -76,7 +79,7 @@ public class ReconciliationService {
                 || matchedTransactions == null || matchedTransactions < 0
                 || discrepancyCount == null || discrepancyCount < 0
                 || matchedTransactions + discrepancyCount > totalTransactions) {
-            throw new IllegalArgumentException(
+            throw new BadRequestException(
                     "Invalid reconciliation statistics");
         }
 
@@ -98,7 +101,7 @@ public class ReconciliationService {
         ReconciliationJob job = getJobOrThrow(jobId);
 
         if (job.getStatus() != JobStatus.PROCESSING) {
-            throw new IllegalStateException(
+            throw new ConflictException(
                     "Only processing jobs can be marked as failed");
         }
 
@@ -131,7 +134,7 @@ public class ReconciliationService {
     private ReconciliationJob getJobOrThrow(UUID jobId) {
         return jobRepository.findByIdOptional(jobId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException(
+                        new ResourceNotFoundException(
                                 "Reconciliation job not found"));
     }
 }

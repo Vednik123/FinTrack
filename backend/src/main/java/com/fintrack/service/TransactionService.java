@@ -4,6 +4,8 @@ package com.fintrack.service;
 import com.fintrack.entity.Transaction;
 import com.fintrack.entity.UploadedFile;
 import com.fintrack.enums.TransactionType;
+import com.fintrack.exception.BadRequestException;
+import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.TransactionRepository;
 import com.fintrack.repository.UploadedFileRepository;
 
@@ -52,31 +54,31 @@ public class TransactionService {
             TransactionType transactionType) {
 
         if (amount == null || amount.compareTo(BigDecimal.ZERO) == 0) {
-            throw new IllegalArgumentException("Transaction amount cannot be zero or null");
+            throw new BadRequestException("Transaction amount cannot be zero or null");
         }
 
         if (accountNumber == null || accountNumber.isBlank()) {
-            throw new IllegalArgumentException("Account number is required");
+            throw new BadRequestException("Account number is required");
         }
 
         if (currency == null || !currency.matches("[A-Z]{3}")) {
-            throw new IllegalArgumentException("Currency must be a valid 3-letter uppercase code");
+            throw new BadRequestException("Currency must be a valid 3-letter uppercase code");
         }
 
         if (transactionDate == null) {
-            throw new IllegalArgumentException("Transaction date is required");
+            throw new BadRequestException("Transaction date is required");
         }
 
         if (transactionType == null) {
-            throw new IllegalArgumentException("Transaction type is required");
+            throw new BadRequestException("Transaction type is required");
         }
 
         UploadedFile uploadedFile = fileRepository.findByIdOptional(uploadedFileId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Uploaded file not found"));
+                        new ResourceNotFoundException("Uploaded file not found"));
 
         if (uploadedFile.getFileType().name().equals(transactionType.name()) == false) {
-            throw new IllegalArgumentException(
+            throw new BadRequestException(
                     "Transaction type does not match uploaded file type");
         }
 
