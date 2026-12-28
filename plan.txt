@@ -1,0 +1,865 @@
+FINTRACK - IMPLEMENTATION ROADMAP
+Transaction Processing and Reconciliation Platform
+
+Purpose
+-------
+This document is a planning guide only. It describes a realistic path from the
+current frontend and backend folders to a working reconciliation application.
+It does not create or prescribe any application code, database objects,
+infrastructure files, or AWS configuration.
+
+Guiding principles:
+- Deliver a complete, understandable end-to-end workflow before advanced
+  infrastructure or features.
+- Start with one modular backend application, one PostgreSQL database, and a
+  clearly defined reconciliation service. Do not start with microservices.
+- Keep local development usable without AWS credentials. Add managed AWS
+  services after the core workflow has been proven locally.
+- Treat money, duplicate records, ambiguous matches, and job retries explicitly.
+- Keep original uploaded data, processing state, and calculated results
+  traceable to a reconciliation run.
+
+1. Project Overview
+-------------------
+FinTrack allows an organization to upload a bank statement CSV and an internal
+records CSV, validate both, reconcile their transactions, investigate
+discrepancies, and review or export results.
+
+The primary MVP journey is:
+1. Select a bank CSV and an internal CSV.
+2. Preview and validate both files, with useful row-level errors.
+3. Submit one reconciliation run.
+4. Process the run and display its job status.
+5. Review matched, mismatched, missing, duplicate, or ambiguous records.
+6. See a summary and export a CSV report.
+
+Use an internal run/job identifier to connect the uploaded files, processing
+state, results, and report. Bank transaction IDs and internal reference IDs are
+useful source identifiers, but must not be assumed to match each other.
+
+MVP boundary:
+- A single workspace and basic user experience are sufficient initially.
+- Authentication, sophisticated roles, multi-tenant isolation, automated
+  notifications, and advanced manual case management can follow later.
+- Local PostgreSQL and local file storage are acceptable for the first complete
+  local workflow. S3, SQS, EC2, Aurora, and CloudWatch are production or
+  staged-integration goals, not prerequisites for proving reconciliation.
+
+2. Final Technology Stack
+-------------------------
+Frontend:
+- React, TypeScript, and Vite for the browser application and development
+  server.
+- Tailwind CSS and shadcn/ui for consistent layout and reusable interface
+  elements.
+- React Router for page navigation.
+- Lucide React for icons.
+- Recharts for dashboard and report visualizations.
+
+Backend:
+- Java 21 and Quarkus for a single modular backend and REST API.
+- Maven for dependency and build management.
+- Quarkus REST for HTTP endpoints.
+- Hibernate ORM with Panache for persistence.
+- Apache Commons CSV for reading and validating CSV records.
+- BigDecimal for amounts; LocalDate or LocalDateTime for transaction dates.
+
+Data and operations:
+- PostgreSQL locally; AWS Aurora PostgreSQL or RDS PostgreSQL as a later
+  managed production database.
+- Docker and Docker Compose for repeatable local services and container builds.
+- AWS S3 for durable source-file and generated-report storage.
+- AWS SQS for asynchronous job delivery once the core workflow is stable.
+- AWS IAM for short-lived, least-privilege service access.
+- AWS EC2 as a straightforward first backend hosting option, with CloudWatch
+  for logs and operational visibility.
+
+Keep dependencies aligned with the project version and Quarkus extension
+compatibility. Choose versions and extension coordinates during setup rather
+than copying versions from an unrelated example.
+
+3. High-Level System Architecture
+---------------------------------
+Recommended initial architecture: a modular monolith.
+
+Browser (React)
+    |
+    | HTTPS/JSON; multipart upload for the two CSV files
+    v
+Quarkus REST API
+    |-- upload, validation, jobs, results, discrepancies, reports
+    |-- application services: validation, reconciliation, reporting
+    |-- persistence layer: Hibernate ORM/Panache
+    |-- worker package: initially runs processing in the backend application
+    |
+    +---- PostgreSQL: jobs, file metadata, transactions/results, resolutions
+    +---- local file storage during local-only MVP
+    +---- S3 in an AWS-enabled environment: source CSVs and report files
+    +---- SQS in an AWS-enabled asynchronous environment: job messages
+                    |
+                    v
+          Quarkus background consumer
+          (initially a logical backend module; split deployment only later)
+
+Keep the REST API, domain/application logic, persistence, and worker concerns
+separated in code, but deploy one backend initially. A separate worker process
+can be introduced when queue scaling or deployment isolation justifies the
+extra operational cost.
+
+Typical job flow:
+1. API receives files and validates their types, headers, and data.
+2. API assigns a run/job ID and stores file metadata and original files.
+3. API records a QUEUED job and, when SQS is enabled, publishes a message
+   containing the job ID and version/schema information, not the file contents.
+4. Consumer loads the job and files, performs reconciliation, and stores
+   results.
+5. Consumer marks the job COMPLETED or FAILED.
+6. Browser polls the job endpoint and requests the completed result data.
+
+Do not make the browser communicate directly with S3, SQS, PostgreSQL, or EC2.
+The backend is the trusted boundary for validation and application operations.
+
+4. Complete Website Navigation Flow
+-----------------------------------
+Use a persistent application shell with navigation to Dashboard, All
+Transactions, Upload Files, Reconciliation, Discrepancies, Reports, Processing
+Jobs, and Settings. Include loading, empty, and error states on data-driven
+pages.
+
+Dashboard
+- Show totals for transactions, matches, discrepancies, jobs, and match rate.
+- Show recent runs/activity and transaction and match/discrepancy charts.
+- Derive counts from backend data; define each metric consistently (for
+  example, success rate is successful jobs divided by completed jobs, while
+  match rate is matched comparisons divided by comparable records).
+- Verify with representative completed, failed, and empty-history cases.
+
+All Transactions
+- Show source ID, account, source, amount, currency, date, and reconciliation
+  status.
+- Support search, source/status filters, sorting, pagination, and a detail
+  view. Large datasets must be paginated rather than downloaded all at once.
+- Make clear that bank and internal records are separate source records.
+
+Upload Files
+- Provide distinct bank and internal CSV selection, file details, preview, and
+  validation feedback.
+- Allow submission only when both files pass validation.
+- Explain header/row errors and retain the selected files when practical.
+- On submission, show the created job and provide a link to its status.
+
+Reconciliation
+- Show the selected run, source files, counts, and result categories.
+- Allow users to inspect each result and the fields/reasons behind a proposed
+  match. Do not imply that different source identifiers must be equal.
+- Show review-required cases rather than choosing an arbitrary candidate.
+
+Discrepancies
+- Filter by discrepancy type and resolution state.
+- Show both source records when available, with a readable field-by-field
+  comparison and an explanation.
+- Allow authorized users in a later iteration to mark a case resolved and add
+  a note; persist who/when/note if user identity is available.
+
+Reports
+- Show run summaries, match percentage, category breakdowns, and history.
+- Provide a CSV export. Generate reports from persisted results so they can be
+  reproduced and audited. Store downloadable report files in S3 after S3 is
+  introduced.
+
+Processing Jobs
+- List job ID, original file names, creation time, status, and useful progress
+  or error details.
+- Poll the backend at a modest interval while a job is QUEUED or PROCESSING,
+  stop after a terminal state, and provide a manual refresh.
+
+Settings
+- Start with workspace display information, default currency, matching
+  tolerance, profile, and notification preferences as appropriate.
+- Persist only settings that are actually consumed by the application.
+- Defer authentication, role management, and extensive tenant configuration
+  until the core product workflow works.
+
+Suggested user route:
+Dashboard -> Upload Files -> Validate Preview -> Submit -> Processing Jobs /
+Run Status -> Reconciliation Results -> Discrepancies or Reports.
+All Transactions, Reports, and Settings remain reachable from the main
+navigation.
+
+5. Complete User-to-Backend Workflow
+------------------------------------
+Local-first workflow:
+1. The user selects two CSV files. The frontend checks obvious constraints
+   (for example, file presence and size) for fast feedback, but the backend
+   remains authoritative.
+2. The frontend requests validation/preview or submits the files to a
+   multipart Quarkus endpoint.
+3. The backend enforces allowed file types and size limits, parses headers and
+   rows, validates required values, and returns row-numbered errors.
+4. If validation fails, no reconciliation job is started; the user corrects
+   the input and tries again.
+5. If valid, the backend creates a run/job ID, stores file metadata and source
+   files (local storage initially, S3 later), and persists the job.
+6. For the first local MVP, the backend may process the job directly using the
+   same application service. Return a job ID and expose status consistently
+   even if processing is synchronous or short-lived.
+7. Once SQS is configured, publish a small message containing the job ID.
+   A backend consumer reads it, retrieves the files, and runs the same
+   reconciliation application service.
+8. The processing service normalizes data, detects duplicates, matches records,
+   persists comparison outcomes, and updates the job state.
+9. The frontend checks job status and then fetches paginated run results,
+   transactions, discrepancies, summaries, and report data.
+10. When reports are generated, save report metadata and (in AWS mode) the
+    report object in S3; return a backend-authorized download link or stream
+    the file through the backend.
+
+S3, SQS, the consumer, and PostgreSQL have different responsibilities:
+- PostgreSQL is the source of truth for job status, metadata, and queryable
+  results.
+- S3 stores large, durable file objects; store object keys and metadata in the
+  database, not entire CSV contents in job rows.
+- SQS transports notifications that a job is ready; it is not the job database
+  and does not carry entire transaction files.
+- The consumer coordinates storage reads, domain processing, result writes,
+  and final job status.
+
+6. Backend Module Breakdown
+---------------------------
+Organize by responsibility and keep domain logic testable without HTTP or AWS.
+
+- API/resource layer: request/response DTOs, multipart endpoints, status codes,
+  pagination, and input-to-service mapping.
+- Application services: upload workflow, job lifecycle, reconciliation
+  orchestration, result queries, discrepancy resolution, and report generation.
+- CSV module: parsing, header mapping, row validation, and normalized input
+  records.
+- Reconciliation module: deterministic matching and result/reason generation.
+- Persistence module: Panache repositories/entities and transaction boundaries.
+- Storage module: local implementation first; S3 implementation behind a
+  narrow application-facing interface later.
+- Queue/worker module: local execution path first; SQS publishing and a
+  consumer path when enabled.
+- Error/observability module: structured logs, correlation with job ID, and
+  consistent API error responses.
+
+Possible logical Java package structure (names are illustrative; do not create
+these as part of this plan):
+backend/
+  src/main/java/<package>/
+    api/
+    application/
+    domain/
+    persistence/
+    csv/
+    reconciliation/
+    storage/
+    queue/
+    worker/
+    reporting/
+  src/test/java/<package>/
+
+Keep the worker as a package in the Quarkus backend initially. Extract it into
+a separate deployable application only if operational needs justify it.
+
+7. Database Design Planning
+---------------------------
+Plan relational records around a reconciliation run and preserve provenance.
+Finalize fields and relationships before creating entities or migrations.
+
+Conceptual records:
+- ReconciliationJob/Run: ID, status, timestamps, counts, configuration snapshot,
+  and failure summary. A run represents one reconciliation attempt.
+- UploadedFile: run ID, source type (BANK or INTERNAL), original name, size,
+  content metadata, storage location/object key, and validation status.
+- Transaction: run ID, source, original source identifier, normalized account,
+  amount, currency, date/time, and original row number or useful raw fields.
+- ReconciliationResult: run ID, bank transaction reference if present, internal
+  transaction reference if present, outcome type, explanation/reason codes,
+  and any matching evidence needed for review.
+- DiscrepancyResolution: result/discrepancy reference, state, note, actor, and
+  timestamps when resolution is introduced.
+- GeneratedReport: run ID, report type, creation time, and storage key or
+  local path.
+
+Relationships:
+- One run has two source file records (one BANK and one INTERNAL) for the
+  standard workflow.
+- A run has many imported transactions and many comparison results.
+- A result can reference zero, one, or both source transactions depending on
+  whether it is missing on one side or matched.
+- A discrepancy can have a later resolution record/history.
+
+Data design guidance:
+- Use a stable internal primary key; do not use external transaction IDs as
+  cross-system primary keys.
+- Store amounts as PostgreSQL NUMERIC/DECIMAL with an agreed precision and
+  scale, mapped to Java BigDecimal.
+- Store dates in appropriate date/time columns. Define timezone and CSV date
+  parsing rules before accepting timestamps.
+- Index fields used for run lookups, source filtering, status, and common
+  transaction searches. Add indexes based on real query patterns.
+- Scope transaction and result queries by run ID. Paginate API responses.
+- Decide data retention, privacy, and deletion behavior before production use.
+- Persist the matching settings used for a run so its results remain
+  explainable if workspace defaults later change.
+
+8. Reconciliation Algorithm Implementation Plan
+------------------------------------------------
+Implement reconciliation as a pure, deterministic domain operation over
+validated records. Persist its output in a separate application step. This
+separation makes the algorithm testable and makes a failed database write
+distinct from a matching decision.
+
+Input contract:
+- Parse bank and internal records with Commons CSV.
+- Map source-specific headers to a common transaction representation while
+  retaining source type, source row number, and original source ID.
+- Require account ID, amount, currency, and transaction date for the initial
+  strategy. Define accepted header names and date formats explicitly.
+- Parse amount text into BigDecimal. Never convert monetary values to float or
+  double. Normalize currency codes to uppercase and define supported currency
+  validation.
+- Normalize account IDs and other comparison text consistently (trim whitespace
+  and apply a documented case policy). Do not alter original values needed for
+  audit or display.
+- Parse dates into LocalDate or LocalDateTime according to the input contract.
+  Do not silently guess ambiguous date formats.
+- Return all invalid row numbers and field-specific reasons, with a sensible
+  maximum error count to avoid huge responses.
+
+Matching steps:
+1. Validate and normalize both record sets. Keep an ArrayList or equivalent
+   ordered collection where original row order matters.
+2. Detect repeated source IDs where available and repeated business signatures.
+   Do not silently discard rows. Exact repeated rows may be duplicates, but
+   legitimate same-day, same-amount transactions can also occur; when the
+   evidence is insufficient, flag REVIEW_REQUIRED or DUPLICATE for inspection.
+3. Build indexes with HashMap/HashSet rather than comparing every bank row
+   with every internal row. A useful candidate key starts with normalized
+   account ID, currency, and date; an exact-match key can additionally include
+   normalized amount. Store lists of records per key because keys need not be
+   unique.
+4. Pair unique exact candidates using account, currency, date, and amount
+   (subject to the configured amount tolerance). Source transaction IDs are
+   not part of the equality requirement.
+5. For remaining records, search a bounded candidate group for the same
+   account/currency/date with a different amount. A unique plausible candidate
+   can be classified as AMOUNT_MISMATCH; multiple plausible candidates are
+   REVIEW_REQUIRED rather than arbitrarily paired.
+6. If configured, look for same-account/currency/amount candidates on a
+   different date within the date tolerance. A unique candidate can be
+   DATE_MISMATCH; multiple candidates require review.
+7. Mark remaining unmatched internal records MISSING_IN_BANK and remaining
+   unmatched bank records MISSING_IN_INTERNAL. Keep direction names consistent
+   with the record that is absent.
+8. Emit a result for every input record or comparison group, including
+   MATCHED, AMOUNT_MISMATCH, DATE_MISMATCH, MISSING_IN_BANK,
+   MISSING_IN_INTERNAL, DUPLICATE, or REVIEW_REQUIRED as appropriate. Include
+   reason codes and the values compared.
+9. Calculate counts and percentages from persisted outcomes using documented
+   denominators. Do not infer success solely from a non-empty result list.
+
+Efficiency and correctness:
+- Indexes typically reduce work to near-linear construction plus small candidate
+  groups; avoid a full nested-loop scan of both entire files.
+- Ensure each record is consumed at most once in one-to-one matching. If
+  business rules permit one-to-many settlement matching later, implement it as
+  an explicit separate rule.
+- Use BigDecimal.compareTo for numeric equality when scale differences should
+  not affect equality; define currency-specific rounding/tolerance policy.
+- Define whether a date tolerance is exact-day or a configurable day window.
+  Do not silently apply tolerances.
+- Use HashMap/HashSet for indexes and membership; use Streams where they make
+  transformations clearer, not where they hide pairing or mutation rules.
+- Identify ambiguous candidates explicitly; never take the first map/list item
+  just because it is convenient.
+
+Limitations to document:
+- Account, amount, currency, and date may not uniquely identify a transaction.
+- Bank posting dates can differ from internal event dates; timezone, settlement,
+  fees, split payments, and reversals require later business rules.
+- A tolerance can reduce false discrepancies but can also create false matches.
+- Duplicate detection cannot always distinguish accidental repeats from valid
+  repeated transactions without additional source identifiers or user review.
+- Each run should preserve its input files and matching configuration to
+  explain the result later.
+
+9. AWS Services - Purpose and Integration Flow
+----------------------------------------------
+Add AWS services incrementally. The local application must remain runnable
+without AWS credentials.
+
+AWS S3 - object storage
+- Purpose: durable storage for original bank/internal CSVs and generated
+  reports. PostgreSQL stores object keys, file metadata, and run relationships.
+- Flow: backend validates input, assigns an opaque run-scoped object key,
+  uploads the object, and records its key. A worker downloads by key when
+  processing; a report service uploads generated output.
+- Use separate buckets or clearly separated prefixes and access policies for
+  source files and reports. Enable encryption and appropriate lifecycle/retention
+  policies before production.
+- Never make uploaded files public. If browser-direct upload is needed later,
+  use short-lived presigned URLs with tightly scoped permissions.
+
+AWS SQS - asynchronous job delivery
+- Purpose: decouple request acceptance from potentially long reconciliation
+  work. The API sends a small job notification after recording the job; a
+  consumer receives and processes it.
+- Flow: API -> SQS message containing job ID -> consumer loads job metadata
+  from PostgreSQL -> consumer reads files from S3 -> reconciliation ->
+  PostgreSQL result/status update.
+- The queue can deliver a message more than once. The consumer must check
+  durable job state and make result persistence idempotent.
+- Configure visibility timeout to exceed normal processing time; extend it
+  or split long work if necessary. Add a dead-letter queue once retry behavior
+  is understood.
+- SQS is optional during the first local algorithm milestone. Do not make the
+  web request wait for a long-running reconciliation.
+
+AWS IAM - permissions
+- Purpose: grant the application only the AWS actions and resources it needs.
+- On EC2, prefer an instance profile/role so the AWS SDK obtains temporary
+  credentials automatically. Do not place access keys in source code, frontend
+  settings, container images, or committed configuration.
+- Separate developer/local credentials from production instance roles. Limit
+  permissions to named buckets/prefixes and the specific queue; avoid broad
+  administrator permissions. Store sensitive configuration outside source
+  control and rotate credentials if exposed.
+
+AWS EC2 - initial backend hosting option
+- Purpose: run the Quarkus backend container or JVM application on a virtual
+  machine as a straightforward first deployment.
+- Keep database and backend network access restricted. Use TLS at the public
+  entry point, security groups with minimum required ports, and a repeatable
+  deployment/health-check process.
+- EC2 can host the API and, initially, the SQS consumer in the same Quarkus
+  deployment. Separate API and worker instances only when needed.
+
+AWS Aurora PostgreSQL / RDS PostgreSQL - managed relational database
+- Local PostgreSQL is an independently run development database.
+- RDS PostgreSQL is a managed PostgreSQL service; Aurora PostgreSQL is an
+  AWS-managed database engine compatible with PostgreSQL and designed for
+  additional availability/scaling options. Both reduce database server
+  maintenance compared with managing PostgreSQL yourself, but require network,
+  access, backup, and cost planning.
+- Keep production database credentials outside code. Put the database in
+  private subnets, allow connections only from the backend security group, and
+  plan backups, migrations, and restore tests.
+- Choose RDS or Aurora based on cost, availability, and workload needs rather
+  than assuming Aurora is necessary for an MVP.
+
+AWS CloudWatch - monitoring
+- Purpose: centralize application logs and metrics and provide alarms.
+- Include job/run ID, state transition, duration, counts, and failure category
+  in structured logs. Do not log credentials, sensitive full CSV rows, or
+  unnecessary personal/financial data.
+- Add alarms for repeated processing failures, queue backlog/age, and
+  application health after a stable baseline exists.
+
+Suggested AWS introduction order:
+1. Prove the complete workflow locally using PostgreSQL and local file storage.
+2. Add S3 behind the storage boundary and test upload, retrieval, and failure
+   behavior.
+3. Add SQS publishing and a consumer with idempotent processing.
+4. Add production IAM role/policies and deploy a controlled backend to EC2.
+5. Move the database to RDS/Aurora and add CloudWatch monitoring.
+6. Add public frontend hosting and production security/operations.
+
+10. Docker and Local Development Setup
+--------------------------------------
+Use Docker Compose to make local PostgreSQL and the backend repeatable. The
+frontend may run with Vite on the host at first; containerize it when the
+workflow and environment configuration are stable.
+
+Recommended local development sequence:
+- Install/select Java 21, Maven, Node.js, and a supported package manager.
+- Run PostgreSQL in a local container with a named volume for development data.
+- Run the Quarkus application locally or in a container, configured to reach
+  PostgreSQL by the Compose service name when containerized.
+- Run the Vite frontend locally and point its API base URL at the backend.
+- Use local disk storage or an explicitly chosen local AWS-compatible test
+  environment for file integration; do not require production AWS credentials
+  for ordinary development.
+- Keep local and production configuration separate and do not commit secrets.
+
+Conceptual folder layout (planning only; do not create here):
+FinTrack/
+  frontend/
+    src/
+      app/             routing and application shell
+      pages/           dashboard, upload, jobs, results, reports, settings
+      components/      shared UI and tables
+      features/        feature-specific UI and API calls
+      types/
+  backend/
+    src/main/java/<package>/
+      api/
+      application/
+      domain/
+      persistence/
+      csv/
+      reconciliation/
+      storage/
+      queue/
+      worker/
+      reporting/
+    src/test/java/<package>/
+  (deployment and container files are added later as separate, deliberate work)
+
+Docker responsibilities:
+- Compose is for a predictable local multi-container environment; it is not
+  itself an AWS service or a production orchestration strategy.
+- Keep database data in a named development volume and understand how to reset
+  it safely.
+- Build a lean backend image and pass runtime configuration through environment
+  variables or a secret manager, not image layers.
+- Use health checks/startup readiness so the application does not race database
+  startup.
+- Test the same container image locally before deploying it to EC2.
+
+11. Frontend and Backend API Communication Plan
+-----------------------------------------------
+Use JSON for application data and multipart/form-data for file uploads.
+Define DTOs and error responses deliberately; do not expose database entities
+directly as the API contract.
+
+Initial API capabilities to plan (exact route names can be decided during
+implementation):
+- Validate/preview the two files and return structured row-level validation
+  feedback.
+- Submit a valid pair and return a run/job ID and initial status.
+- List jobs and retrieve one job's status/error summary.
+- Retrieve a run summary and paginated reconciliation results.
+- Search/filter/paginate transactions and discrepancies.
+- Resolve a discrepancy and attach a note when that feature is enabled.
+- Retrieve report summaries and request/download a CSV report.
+- Retrieve dashboard aggregates.
+
+Communication behavior:
+- Configure one frontend API base URL per environment and enable only the
+  necessary CORS origins.
+- Show upload progress where practical and disable duplicate submit actions
+  while a request is pending.
+- Distinguish validation errors (correctable input) from server/processing
+  errors (retry or support action).
+- Poll only active jobs at a moderate interval with a maximum duration or
+  user-visible timeout. Stop polling when the status is COMPLETED or FAILED.
+- Use stable pagination, filters, and sort parameters. Return total counts only
+  when they are useful and affordable.
+- Prefer backend-authorized downloads or short-lived presigned S3 URLs rather
+  than public object URLs.
+
+12. Error Handling and Retry Strategy
+-------------------------------------
+Invalid CSV data:
+- Reject before creating a processable job when required headers or required
+  row data are invalid. Return file, row, field, and reason information.
+- Do not silently skip bad rows in the initial workflow. If partial processing
+  is later supported, make it an explicit user-selected policy.
+
+S3 upload failure:
+- Do not enqueue a job unless both required source files are safely available.
+- If one upload succeeds and the other fails, mark the submission as failed or
+  retryable, clean up the orphan object when safe, and report the error. Never
+  show a successful submission without a durable record of both files.
+- Use unique, non-guessable run-scoped object keys and record successful uploads.
+
+SQS publish failure:
+- The database job and message publication are not one atomic transaction.
+  Keep a visible retryable publication state or a clearly reported failed
+  submission; do not leave a job that appears to be processing when no message
+  was sent.
+- For the first version, make publication retry explicit and safe. A database
+  outbox pattern is a later reliability enhancement if retries or message loss
+  become operationally important.
+
+Worker failure:
+- Record FAILED with a safe, useful error summary and detailed server-side log
+  correlated by job ID. Avoid exposing stack traces or sensitive row data to
+  the browser.
+- Retry only transient failures with a bounded policy and backoff. Do not retry
+  invalid data or deterministic algorithm failures indefinitely.
+- After maximum delivery attempts, retain the message in a dead-letter queue
+  when configured and make operator review possible.
+
+Duplicate message delivery:
+- Assume at-least-once delivery. Before processing, load the durable job state.
+  If already COMPLETED, acknowledge the duplicate without producing results
+  again. If another worker is processing it, prevent overlapping processing
+  with an atomic state transition/lease or an equivalent database guard.
+- Make writes safe to retry using a stable run ID and constraints/transactional
+  replacement strategy for results.
+
+Accidental duplicate submission:
+- Disable repeated clicks in the UI, but do not rely on that alone.
+- Support a client submission token/idempotency key for a retry of the same
+  upload request where feasible. Define retention and behavior if the same key
+  is reused with different file content.
+- Keep intentionally separate runs distinct; do not silently merge submissions.
+
+General:
+- Use explicit QUEUED, PROCESSING, COMPLETED, and FAILED transitions with
+  timestamps. Track progress only if it can be reported reliably.
+- Distinguish user-correctable errors from infrastructure errors.
+- Log the run ID and operation; never log credentials or entire sensitive
+  files.
+- Set request/upload size limits, timeouts, and rate limits appropriate to the
+  deployment.
+
+13. Testing Strategy
+--------------------
+Algorithm tests (highest priority):
+- Exact match when the source IDs differ.
+- Amount mismatch and date mismatch classification.
+- Missing on either side with correct direction.
+- Duplicate rows and ambiguous candidate groups.
+- Repeated accounts, same-amount transactions, tolerance boundaries, and
+  currency/date normalization.
+- BigDecimal scale behavior, invalid amounts, malformed dates, and empty input.
+- Assert each input is accounted for and no record is paired more than once.
+
+CSV and API tests:
+- Valid files, missing headers, unexpected headers, blank required fields,
+  malformed rows, invalid encodings if supported, and excessive file size.
+- Multipart upload, validation responses, job creation, status transitions,
+  pagination/filter behavior, and report download behavior.
+
+Persistence/integration tests:
+- Job/file/result relationships and rollback behavior.
+- Reprocessing a completed job or receiving the same message twice does not
+  duplicate results.
+- Worker failure records a useful terminal/retryable state.
+- Use a test PostgreSQL environment where feasible; keep pure algorithm tests
+  independent of infrastructure.
+
+Frontend tests and manual checks:
+- Upload validation and error display.
+- Navigation, loading/empty/error states, job polling stop behavior, result
+  filters, and discrepancy detail.
+- Verify charts and summary counts agree with API results.
+- Manually complete the full local journey using small known CSV fixtures.
+
+AWS and deployment verification:
+- Test S3 put/get and restricted access in a non-production environment.
+- Test queue publish, consumption, duplicate delivery, retry, and dead-letter
+  behavior before enabling production traffic.
+- Verify IAM access is limited, logs are useful without leaking data, and
+  recovery from a failed deployment/database connection is understood.
+
+14. Deployment Strategy
+-----------------------
+Separate local development, test/staging, and production configuration. Do not
+put production secrets in source control or frontend bundles.
+
+Recommended progression:
+1. Local: React/Vite, Quarkus, PostgreSQL, and local file storage; validate the
+   complete workflow.
+2. Container test: build and run backend plus PostgreSQL using Docker Compose;
+   verify health checks and persistent local database behavior.
+3. AWS staging: create least-privilege IAM role, S3 bucket, SQS queue, and
+   PostgreSQL RDS/Aurora environment in an appropriately restricted network.
+   Deploy backend to EC2, connect it privately to the database, and send logs
+   to CloudWatch.
+4. Frontend staging/production: build static assets and host behind a suitable
+   static hosting/CDN setup (for example S3 plus CloudFront); configure the API
+   origin, TLS, and CORS deliberately.
+5. Production readiness: backups and restore test, migrations, health checks,
+   alerting, log retention, upload limits, data retention, and an operational
+   rollback plan.
+
+EC2 is a reasonable first learning deployment, not necessarily the final
+hosting choice. Do not add Kubernetes/EKS for the initial implementation.
+Managed containers or serverless options can be evaluated later if operations
+or scale require them.
+
+15. Three-Day Development Roadmap
+---------------------------------
+Three days is enough for a small end-to-end MVP only if scope is controlled.
+Do not promise production-grade AWS reliability, every dashboard chart, and
+advanced account management in the same timeframe. Keep work in small
+verifiable steps and leave AWS integrations as stretch goals if access or
+configuration blocks progress.
+
+DAY 1 - FOUNDATION
+
+Must-have
+1. Inspect and organize the existing frontend and backend folders.
+   - What/why: identify what already exists and avoid replacing working setup.
+   - Technology: React/Vite/TypeScript and Java 21/Quarkus/Maven.
+   - Depends on: current repository structure.
+   - Output: runnable frontend and backend skeletons, with a documented local
+     run procedure kept in the project's normal documentation if appropriate.
+   - Verify: start both applications and confirm a basic frontend-to-backend
+     health request.
+2. Define the first user flow and wire the main page navigation.
+   - What/why: provide a usable path from upload to results before polishing
+     charts.
+   - Technology: React Router, Tailwind CSS, shadcn/ui, Lucide React.
+   - Depends on: frontend skeleton.
+   - Output: navigation and simple page placeholders for the required sections.
+   - Verify: navigate between pages and confirm expected empty/loading states.
+3. Start local PostgreSQL and decide the initial domain records and API
+   contract.
+   - What/why: jobs and results need stable identities and relationships.
+   - Technology: PostgreSQL, Quarkus ORM/Panache.
+   - Depends on: backend skeleton; use Docker Compose only if setup time allows.
+   - Output: agreed conceptual job, file, transaction, result, and status
+     boundaries, then the minimum persistence needed by implementation.
+   - Verify: backend can connect to local PostgreSQL and persist/read a
+     development record.
+
+Important but optional
+- Add initial DTO/error-response conventions and pagination conventions.
+- Sketch a minimal dashboard layout using clearly labeled placeholder values;
+  do not present placeholder metrics as live data.
+
+Stretch
+- Add early CI/build checks and a Compose profile for the frontend and backend.
+
+Postpone
+- Authentication/roles, extensive settings, full analytics, and AWS resource
+  setup before the domain flow is agreed.
+
+DAY 2 - CORE FUNCTIONALITY
+
+Must-have
+1. Implement backend CSV upload, parsing, and validation.
+   - What/why: invalid or ambiguous input must be found before processing.
+   - Technology: Quarkus REST multipart handling, Commons CSV, DTOs.
+   - Depends on: Day 1 API and domain decisions.
+   - Output: validation response with file/source, row, field, and reason.
+   - Verify: test valid files, wrong headers, blank values, bad amount/date, and
+     malformed rows.
+2. Implement and test the reconciliation service independently of the UI.
+   - What/why: matching correctness is the central product behavior.
+   - Technology: HashMap, HashSet, ArrayList, BigDecimal, LocalDate/
+     LocalDateTime, enums.
+   - Depends on: normalized validated transaction representation.
+   - Output: deterministic result categories, reason codes, and summary counts.
+   - Verify: run focused tests for exact match, mismatch, missing, duplicate,
+     and ambiguous candidates, including different source IDs.
+3. Persist a run and its transactions/results, expose status and result APIs.
+   - What/why: results must survive page reloads and be traceable to source
+     files and settings.
+   - Technology: PostgreSQL and Panache.
+   - Depends on: Day 1 domain plan and tested reconciliation service.
+   - Output: a run can be submitted, processed locally, and queried afterward.
+   - Verify: restart the backend and retrieve the same completed run/results.
+4. Connect the upload, job status, reconciliation, and discrepancy screens.
+   - What/why: complete the user's main journey, not merely a backend demo.
+   - Technology: React/TypeScript and Quarkus REST.
+   - Depends on: upload and results APIs.
+   - Output: user can upload two files, see validation, submit, and inspect
+     results.
+   - Verify: complete the journey with a known fixture pair and confirm the UI
+     counts/reasons match the backend tests.
+
+Important but optional
+- Add basic search/filtering, paginated result tables, report CSV export, and a
+  small set of live dashboard summary metrics.
+
+Stretch
+- Add date/amount tolerance settings and discrepancy resolution notes if the
+  core workflow and test coverage are already solid.
+
+Postpone
+- Advanced matching rules, bulk manual resolution, notifications, and
+  production-scale progress reporting.
+
+DAY 3 - AWS, DOCKER, TESTING, AND DEPLOYMENT
+
+Must-have
+1. Stabilize the complete local workflow and containerize the backend/local
+   PostgreSQL environment.
+   - What/why: a reproducible working application is more valuable than an
+     incomplete cloud deployment.
+   - Technology: Docker, Docker Compose, PostgreSQL, Quarkus.
+   - Depends on: Day 2 end-to-end workflow.
+   - Output: predictable local startup and persistent development database.
+   - Verify: build and start from a clean environment, then process the fixture
+     workflow.
+2. Run focused automated tests and fix failures in the critical path.
+   - What/why: reconciliation mistakes and retry bugs can produce misleading
+     financial results.
+   - Technology: existing Java and frontend test runners.
+   - Depends on: implemented core workflow.
+   - Output: passing algorithm, validation, API, and end-to-end smoke checks.
+   - Verify: rerun the relevant test commands and manually check one full run.
+3. Write down the AWS deployment sequence and required IAM boundaries before
+   enabling any production resources.
+   - What/why: prevent credential leakage and broad permissions.
+   - Technology: S3, SQS, IAM, EC2, RDS/Aurora, CloudWatch.
+   - Depends on: stable local storage, job lifecycle, and error handling.
+   - Output: concrete staging checklist with resource ownership, permissions,
+     network access, and cost awareness.
+   - Verify: no AWS secrets are in source or frontend; local mode still works.
+
+Important but optional (only if AWS access and setup are ready)
+4. Integrate S3 source-file storage behind the storage boundary.
+   - Output: both files can be uploaded and retrieved by the backend, with
+     metadata linked to a job.
+   - Verify: test success and partial upload failure; confirm objects are
+     private and local mode remains usable.
+5. Add SQS job publishing and a consumer with duplicate-safe processing.
+   - Output: queued job completes asynchronously and status is queryable.
+   - Verify: submit one job, redeliver a message, and confirm results are not
+     duplicated.
+6. Configure IAM role-based access and CloudWatch logging for a non-production
+   environment. Do not hardcode access keys.
+
+Stretch
+- Deploy a staging backend to EC2, connect to a private RDS/Aurora database,
+  and host the static frontend. Do this only after local and integration tests
+  pass and costs/networking are understood.
+- Add report objects to S3 and basic operational alarms.
+
+Postpone
+- Kubernetes/EKS, multi-region design, elaborate autoscaling, sophisticated
+  authentication/authorization, and production claims before backups, access
+  controls, and failure recovery are tested.
+
+End-of-day acceptance target:
+- The local application can validate two CSVs, create/process a run, persist
+  and display the outcomes, explain discrepancies, and export a basic report.
+- AWS integrations are either tested in a non-production environment or are
+  explicitly left as the next milestone; they must not destabilize the local
+  working path.
+
+16. Future Enhancements
+-----------------------
+- Authentication, workspace isolation, roles, and audit history.
+- More source formats, user-configurable column mapping, and richer validation.
+- Matching policies for split/combined payments, fees, reversals, and one-to-many
+  settlement.
+- User-reviewed candidate matching and bulk discrepancy resolution.
+- Configurable currency/date tolerances with versioned per-run settings.
+- Reliable outbox-based queue publishing, retry controls, dead-letter review,
+  and operator reprocessing tools.
+- Larger-file streaming, backpressure, worker scaling, and processing progress.
+- S3 lifecycle/retention management, malware scanning where appropriate, and
+  explicit sensitive-data governance.
+- Better dashboard analytics and report scheduling/notifications.
+- CI/CD, infrastructure-as-code, managed container hosting, or EKS only if
+  growth and operational needs justify the learning and maintenance cost.
+
+Recommended implementation order (short version):
+1. Inspect existing code and keep the current frontend/backend foundations.
+2. Agree CSV contracts, job/result model, API DTOs, and matching rules.
+3. Build local persistence and validation.
+4. Implement and test the deterministic reconciliation algorithm.
+5. Connect upload -> job -> results -> discrepancy/report views.
+6. Add Docker/Compose and verify the local end-to-end path.
+7. Add S3, then SQS and an idempotent consumer, only when the local flow is
+   stable.
+8. Deploy with least-privilege IAM, EC2, managed PostgreSQL, and CloudWatch;
+   host the frontend separately after API security and configuration are ready.
+
+Three highest priorities for the three-day window:
+1. A tested reconciliation algorithm that handles mismatches, missing records,
+   duplicates, and ambiguous candidates without unsafe automatic pairing.
+2. A working local end-to-end user journey from two CSV uploads through
+   persisted, inspectable results.
+3. Validation, job/error visibility, and repeatable tests; keep AWS and
+   deployment work optional when it threatens these outcomes.
+
