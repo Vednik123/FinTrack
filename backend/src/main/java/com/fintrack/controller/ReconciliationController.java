@@ -2,6 +2,7 @@
 package com.fintrack.controller;
 
 import com.fintrack.dto.JobResponse;
+import com.fintrack.dto.ReconciliationStatisticsResponse;
 import com.fintrack.dto.ReconciliationResultResponse;
 import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.entity.ReconciliationResult;
@@ -9,11 +10,17 @@ import com.fintrack.enums.ReconciliationStatus;
 import com.fintrack.mapper.ReconciliationJobMapper;
 import com.fintrack.mapper.ReconciliationResultMapper;
 import com.fintrack.service.ReconciliationService;
+import com.fintrack.util.EnumParameterParser;
+import com.fintrack.util.Pagination;
+import com.fintrack.util.UuidParameterParser;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +32,7 @@ import java.util.UUID;
 @Path("/api/reconciliation")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
+@Tag(name = "Reconciliation", description = "Execute jobs and query reconciliation results")
 public class ReconciliationController {
 
     private final ReconciliationService reconciliationService;
@@ -44,7 +52,10 @@ public class ReconciliationController {
 
     @POST
     @Path("/{jobId}/start")
-    public Response startJob(@PathParam("jobId") UUID jobId) {
+    @Consumes(MediaType.WILDCARD)
+    @Operation(summary = "Run a queued reconciliation job synchronously")
+    public Response startJob(@PathParam("jobId") String jobIdValue) {
+        UUID jobId = UuidParameterParser.parse(jobIdValue, "jobId");
 
         ReconciliationJob job =
                 reconciliationService.startJob(jobId);
@@ -56,24 +67,41 @@ public class ReconciliationController {
 
     @GET
     @Path("/{jobId}/results")
+    @Operation(summary = "List reconciliation results for a job")
     public Response getResultsByJobId(
-            @PathParam("jobId") UUID jobId,
-            @QueryParam("status") ReconciliationStatus status) {
-
-        List<ReconciliationResult> results;
-
-        if (status != null) {
-            results = reconciliationService
-                    .getResultsByJobIdAndStatus(jobId, status);
-        } else {
-            results = reconciliationService.getResultsByJobId(jobId);
-        }
+            @PathParam("jobId") String jobIdValue,
+            @QueryParam("status") String statusValue,
+            @QueryParam("limit") Integer limit,
+            @QueryParam("offset") Integer offset) {
+        UUID jobId = UuidParameterParser.parse(jobIdValue, "jobId");
+        ReconciliationStatus status = EnumParameterParser.parse(
+                statusValue, ReconciliationStatus.class, "status");
+        Pagination pagination = Pagination.from(limit, offset);
+        List<ReconciliationResult> results =
+                reconciliationService.getResultsByJobId(
+                        jobId, status, pagination);
 
         List<ReconciliationResultResponse> responses =
                 results.stream()
                         .map(resultMapper::toResponse)
                         .toList();
 
-        return Response.ok(responses).build();
+        Response.ResponseBuilder response = Response.ok(responses);
+        if (pagination.requested()) {
+            response = pagination.addHeaders(
+                    response,
+                    reconciliationService.countResultsByJobId(jobId, status));
+        }
+        return response.build();
+    }
+
+    @GET
+    @Path("/{jobId}/statistics")
+    @Operation(summary = "Get reconciliation counts by outcome")
+    public Response getStatistics(@PathParam("jobId") String jobIdValue) {
+        UUID jobId = UuidParameterParser.parse(jobIdValue, "jobId");
+        ReconciliationStatisticsResponse response =
+                reconciliationService.getStatistics(jobId);
+        return Response.ok(response).build();
     }
 }

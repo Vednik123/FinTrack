@@ -10,11 +10,8 @@ import jakarta.ws.rs.ext.Provider;
 
 import org.jboss.logging.Logger;
 
-import java.util.NoSuchElementException;
-
 /**
- * Handles unexpected exceptions and legacy application exceptions
- * that do not have a dedicated exception mapper.
+ * Converts unexpected server exceptions to a generic response without leaking details.
  */
 @Provider
 public class GlobalExceptionMapper implements ExceptionMapper<Exception> {
@@ -27,46 +24,15 @@ public class GlobalExceptionMapper implements ExceptionMapper<Exception> {
 
     @Override
     public Response toResponse(Exception exception) {
-
-        int status;
-        String error;
-        String message;
-
-        if (exception instanceof IllegalArgumentException) {
-
-            status = 400;
-            error = "Bad Request";
-            message = exception.getMessage();
-
-        } else if (exception instanceof IllegalStateException) {
-
-            status = 409;
-            error = "Conflict";
-            message = exception.getMessage();
-
-        } else if (exception instanceof NoSuchElementException) {
-
-            status = 404;
-            error = "Resource Not Found";
-            message = exception.getMessage();
-
-        } else {
-
-            status = 500;
-            error = "Internal Server Error";
-            message = "An unexpected error occurred.";
-
-            LOG.error("Unexpected application error", exception);
-        }
-
+        LOG.error("Unexpected application error", exception);
         ErrorResponse errorResponse = new ErrorResponse(
-                status,
-                error,
-                message,
+                500,
+                "Internal Server Error",
+                "An unexpected error occurred.",
                 uriInfo.getPath()
         );
 
-        return Response.status(status)
+        return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
                 .entity(errorResponse)
                 .type(MediaType.APPLICATION_JSON)
                 .build();

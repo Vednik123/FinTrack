@@ -3,6 +3,7 @@ package com.fintrack.dto;
 
 import com.fintrack.enums.FileStatus;
 import com.fintrack.enums.FileType;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -10,6 +11,7 @@ import java.util.UUID;
  * Response DTO containing uploaded file metadata and processing status.
  * Does not expose the UploadedFile database entity directly.
  */
+@Schema(description = "Uploaded file metadata; excludes storage keys and filesystem paths")
 public class UploadedFileResponse {
 
     private UUID id;
@@ -17,7 +19,6 @@ public class UploadedFileResponse {
     private FileType fileType;
     private FileStatus fileStatus;
     private Long fileSize;
-    private String storageKey;
     private LocalDateTime uploadedAt;
 
     public UploadedFileResponse() {
@@ -61,14 +62,6 @@ public class UploadedFileResponse {
 
     public void setFileSize(Long fileSize) {
         this.fileSize = fileSize;
-    }
-
-    public String getStorageKey() {
-        return storageKey;
-    }
-
-    public void setStorageKey(String storageKey) {
-        this.storageKey = storageKey;
     }
 
     public LocalDateTime getUploadedAt() {

@@ -1,11 +1,13 @@
 package com.fintrack.dto;
 
 import java.time.Instant;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 /**
  * Represents a standardized API error response containing the timestamp,
  * HTTP status, error type, message, and request path.
  */
+@Schema(description = "Standard JSON error response")
 public class ErrorResponse {
 
     private Instant timestamp;

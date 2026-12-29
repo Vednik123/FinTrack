@@ -2,6 +2,7 @@
 package com.fintrack.dto;
 
 import com.fintrack.enums.JobStatus;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -9,6 +10,7 @@ import java.util.UUID;
  * Response DTO containing reconciliation job details.
  * Exposes job information without exposing the database entity.
  */
+@Schema(description = "Reconciliation job state and source-transaction totals")
 public class JobResponse {
 
     private UUID id;

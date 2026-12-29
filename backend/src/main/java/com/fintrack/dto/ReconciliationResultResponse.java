@@ -2,6 +2,7 @@
 package com.fintrack.dto;
 
 import com.fintrack.enums.ReconciliationStatus;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import java.util.UUID;
  * Includes the matched transaction details, reconciliation status,
  * amount difference, and remarks.
  */
+@Schema(description = "One matched pair or discrepancy decision")
 public class ReconciliationResultResponse {
 
     private UUID id;

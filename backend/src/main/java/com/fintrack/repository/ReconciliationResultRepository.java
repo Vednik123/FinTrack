@@ -4,8 +4,11 @@ import com.fintrack.entity.ReconciliationResult;
 import com.fintrack.enums.ReconciliationStatus;
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
+import com.fintrack.util.Pagination;
 
 import java.util.List;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -16,13 +19,67 @@ public class ReconciliationResultRepository
         implements PanacheRepositoryBase<ReconciliationResult, UUID> {
 
     public List<ReconciliationResult> findByJobId(UUID jobId) {
-        return find("reconciliationJob.id", jobId).list();
+        return findByJobId(jobId, null, new Pagination(0, 0, false));
+    }
+
+    public List<ReconciliationResult> findByJobId(
+            UUID jobId,
+            ReconciliationStatus status,
+            Pagination pagination) {
+        String statusFilter = status == null ? "" : " and result.status = ?2";
+        String query = "select distinct result from ReconciliationResult result "
+                + "left join fetch result.bankTransaction bank "
+                + "left join fetch bank.uploadedFile "
+                + "left join fetch result.internalTransaction internal "
+                + "left join fetch internal.uploadedFile "
+                + "where result.reconciliationJob.id = ?1"
+                + statusFilter
+                + " order by result.createdAt, result.id";
+        var panacheQuery = status == null
+                ? find(query, jobId)
+                : find(query, jobId, status);
+        return pagination.apply(panacheQuery).list();
     }
 
     public List<ReconciliationResult> findByJobIdAndStatus(
             UUID jobId, ReconciliationStatus status) {
+        return findByJobId(jobId, status, new Pagination(0, 0, false));
+    }
 
-        return find("reconciliationJob.id = ?1 and status = ?2",
-                jobId, status).list();
+    public void persistAll(List<ReconciliationResult> results) {
+        results.forEach(this::persist);
+    }
+
+    public long countByJobIdAndStatus(UUID jobId, ReconciliationStatus status) {
+        return count("reconciliationJob.id = ?1 and status = ?2", jobId, status);
+    }
+
+    public long countByJobId(UUID jobId, ReconciliationStatus status) {
+        if (status == null) {
+            return count("reconciliationJob.id", jobId);
+        }
+        return countByJobIdAndStatus(jobId, status);
+    }
+
+    public Map<ReconciliationStatus, Long> countStatusesByJobId(UUID jobId) {
+        List<Object[]> rows = getEntityManager().createQuery(
+                        "select result.status, count(result) "
+                                + "from ReconciliationResult result "
+                                + "where result.reconciliationJob.id = :jobId "
+                                + "group by result.status",
+                        Object[].class)
+                .setParameter("jobId", jobId)
+                .getResultList();
+        Map<ReconciliationStatus, Long> counts =
+                new EnumMap<>(ReconciliationStatus.class);
+        for (ReconciliationStatus status : ReconciliationStatus.values()) {
+            counts.put(status, 0L);
+        }
+        for (Object[] row : rows) {
+            counts.put(
+                    (ReconciliationStatus) row[0],
+                    (Long) row[1]);
+        }
+        return counts;
     }
 }

@@ -2,6 +2,7 @@
 package com.fintrack.dto;
 
 import com.fintrack.enums.TransactionType;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -11,6 +12,7 @@ import java.util.UUID;
  * Response DTO containing transaction details.
  * Provides transaction information without exposing entity relationships.
  */
+@Schema(description = "Transaction data and its uploaded file identifier")
 public class TransactionResponse {
 
     private UUID id;

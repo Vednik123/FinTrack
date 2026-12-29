@@ -11,12 +11,17 @@ import java.util.UUID;
 /**
  * Stores metadata about files uploaded for reconciliation.
  *
- * The original CSV file will eventually be stored in AWS S3.
- * This entity stores its metadata and its relationship
- * with the corresponding reconciliation job.
+ * The CSV content is stored locally; this entity stores its metadata,
+ * storage key, and relationship with the corresponding reconciliation job.
  */
 @Entity
-@Table(name = "uploaded_files")
+@Table(
+    name = "uploaded_files",
+    indexes = {
+        @Index(name = "idx_uploaded_file_job", columnList = "reconciliation_job_id"),
+        @Index(name = "idx_uploaded_file_job_type", columnList = "reconciliation_job_id, file_type")
+    }
+)
 public class UploadedFile {
 
     @Id
@@ -39,6 +44,15 @@ public class UploadedFile {
 
     @Column(name = "storage_key")
     private String storageKey;
+
+    @Column(name = "valid_record_count")
+    private Integer validRecordCount = 0;
+
+    @Column(name = "imported_record_count")
+    private Integer importedRecordCount = 0;
+
+    @Column(name = "validation_errors", columnDefinition = "text")
+    private String validationErrors;
 
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
@@ -99,6 +113,30 @@ public class UploadedFile {
 
     public void setStorageKey(String storageKey) {
         this.storageKey = storageKey;
+    }
+
+    public Integer getValidRecordCount() {
+        return validRecordCount;
+    }
+
+    public void setValidRecordCount(Integer validRecordCount) {
+        this.validRecordCount = validRecordCount;
+    }
+
+    public Integer getImportedRecordCount() {
+        return importedRecordCount;
+    }
+
+    public void setImportedRecordCount(Integer importedRecordCount) {
+        this.importedRecordCount = importedRecordCount;
+    }
+
+    public String getValidationErrors() {
+        return validationErrors;
+    }
+
+    public void setValidationErrors(String validationErrors) {
+        this.validationErrors = validationErrors;
     }
 
     public LocalDateTime getUploadedAt() {

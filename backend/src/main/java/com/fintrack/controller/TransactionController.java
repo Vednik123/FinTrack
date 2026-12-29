@@ -5,14 +5,21 @@ import com.fintrack.dto.CreateTransactionRequest;
 import com.fintrack.dto.TransactionResponse;
 import com.fintrack.entity.Transaction;
 import com.fintrack.enums.TransactionType;
+import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.mapper.TransactionMapper;
 import com.fintrack.service.TransactionService;
+import com.fintrack.util.EnumParameterParser;
+import com.fintrack.util.Pagination;
+import com.fintrack.util.UuidParameterParser;
 
 import jakarta.inject.Inject;
 import jakarta.validation.Valid;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
 import java.util.List;
 import java.util.UUID;
@@ -23,6 +30,7 @@ import java.util.UUID;
 @Path("/api/transactions")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
+@Tag(name = "Transactions", description = "Register and query financial transactions")
 public class TransactionController {
 
     private final TransactionService transactionService;
@@ -38,9 +46,11 @@ public class TransactionController {
 
     @POST
     @Path("/files/{fileId}")
+    @Operation(summary = "Register a manually supplied transaction")
     public Response createTransaction(
-            @PathParam("fileId") UUID fileId,
+            @PathParam("fileId") String fileIdValue,
             @Valid CreateTransactionRequest request) {
+        UUID fileId = UuidParameterParser.parse(fileIdValue, "fileId");
 
         Transaction transaction = transactionService.createTransaction(
                 fileId,
@@ -63,39 +73,45 @@ public class TransactionController {
 
     @GET
     @Path("/{transactionId}")
+    @Operation(summary = "Get a transaction by UUID")
     public Response getTransactionById(
-            @PathParam("transactionId") UUID transactionId) {
+            @PathParam("transactionId") String transactionIdValue) {
+        UUID transactionId =
+                UuidParameterParser.parse(transactionIdValue, "transactionId");
 
-        return transactionService.getTransactionById(transactionId)
-                .map(transaction -> Response.ok(
-                        transactionMapper.toResponse(transaction)).build())
-                .orElseGet(() ->
-                        Response.status(Response.Status.NOT_FOUND)
-                                .entity("Transaction not found")
-                                .build());
+        Transaction transaction = transactionService
+                .getTransactionById(transactionId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Transaction not found"));
+        return Response.ok(transactionMapper.toResponse(transaction)).build();
     }
 
     @GET
     @Path("/files/{fileId}")
+    @Operation(summary = "List transactions for a file")
     public Response getTransactionsByFileId(
-            @PathParam("fileId") UUID fileId,
-            @QueryParam("type") TransactionType transactionType) {
-
-        List<Transaction> transactions;
-
-        if (transactionType != null) {
-            transactions =
-                    transactionService.getTransactionsByFileIdAndType(
-                            fileId, transactionType);
-        } else {
-            transactions =
-                    transactionService.getTransactionsByFileId(fileId);
-        }
+            @PathParam("fileId") String fileIdValue,
+            @QueryParam("type") String transactionTypeValue,
+            @QueryParam("limit") Integer limit,
+            @QueryParam("offset") Integer offset) {
+        UUID fileId = UuidParameterParser.parse(fileIdValue, "fileId");
+        TransactionType transactionType = EnumParameterParser.parse(
+                transactionTypeValue, TransactionType.class, "type");
+        Pagination pagination = Pagination.from(limit, offset);
+        List<Transaction> transactions = transactionService.getTransactionsByFileId(
+                fileId, transactionType, pagination);
 
         List<TransactionResponse> responses = transactions.stream()
                 .map(transactionMapper::toResponse)
                 .toList();
 
-        return Response.ok(responses).build();
+        Response.ResponseBuilder response = Response.ok(responses);
+        if (pagination.requested()) {
+            response = pagination.addHeaders(
+                    response,
+                    transactionService.countTransactionsByFileId(
+                            fileId, transactionType));
+        }
+        return response.build();
     }
 }

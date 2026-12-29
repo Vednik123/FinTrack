@@ -1,6 +1,7 @@
 
 package com.fintrack.service;
 
+import com.fintrack.dto.ReconciliationStatisticsResponse;
 import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.entity.ReconciliationResult;
 import com.fintrack.enums.JobStatus;
@@ -10,10 +11,13 @@ import com.fintrack.exception.ConflictException;
 import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.ReconciliationJobRepository;
 import com.fintrack.repository.ReconciliationResultRepository;
+import com.fintrack.util.Pagination;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+
+import org.jboss.logging.Logger;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -28,34 +32,46 @@ import java.util.UUID;
 @ApplicationScoped
 public class ReconciliationService {
 
+    private static final Logger LOG =
+            Logger.getLogger(ReconciliationService.class);
+
     private final ReconciliationJobRepository jobRepository;
     private final ReconciliationResultRepository resultRepository;
+    private final ReconciliationJobService jobService;
+    private final ReconciliationExecutionService executionService;
 
     @Inject
     public ReconciliationService(
             ReconciliationJobRepository jobRepository,
-            ReconciliationResultRepository resultRepository) {
+            ReconciliationResultRepository resultRepository,
+            ReconciliationJobService jobService,
+            ReconciliationExecutionService executionService) {
         this.jobRepository = jobRepository;
         this.resultRepository = resultRepository;
+        this.jobService = jobService;
+        this.executionService = executionService;
     }
 
     /**
-     * Marks a reconciliation job as processing.
+     * Validates readiness, commits PROCESSING, and runs the reconciliation workflow.
      */
-    @Transactional
     public ReconciliationJob startJob(UUID jobId) {
-
-        ReconciliationJob job = getJobOrThrow(jobId);
-
-        if (job.getStatus() != JobStatus.QUEUED) {
-            throw new ConflictException(
-                    "Only queued jobs can be started");
+        jobService.beginReconciliation(jobId);
+        try {
+            return executionService.execute(jobId);
+        } catch (RuntimeException exception) {
+            LOG.errorf(exception, "Reconciliation failed for job %s", jobId);
+            try {
+                jobService.markReconciliationFailed(jobId);
+            } catch (RuntimeException failureUpdateException) {
+                exception.addSuppressed(failureUpdateException);
+                LOG.errorf(
+                        failureUpdateException,
+                        "Could not mark reconciliation job %s as failed",
+                        jobId);
+            }
+            throw exception;
         }
-
-        job.setStatus(JobStatus.PROCESSING);
-        job.setStartedAt(LocalDateTime.now());
-
-        return job;
     }
 
     /**
@@ -68,7 +84,7 @@ public class ReconciliationService {
             Integer matchedTransactions,
             Integer discrepancyCount) {
 
-        ReconciliationJob job = getJobOrThrow(jobId);
+        ReconciliationJob job = getJobForUpdateOrThrow(jobId);
 
         if (job.getStatus() != JobStatus.PROCESSING) {
             throw new ConflictException(
@@ -78,9 +94,10 @@ public class ReconciliationService {
         if (totalTransactions == null || totalTransactions < 0
                 || matchedTransactions == null || matchedTransactions < 0
                 || discrepancyCount == null || discrepancyCount < 0
-                || matchedTransactions + discrepancyCount > totalTransactions) {
+                || (long) matchedTransactions + discrepancyCount
+                        != totalTransactions) {
             throw new BadRequestException(
-                    "Invalid reconciliation statistics");
+                    "Matched and discrepant transaction counts must sum to the total");
         }
 
         job.setStatus(JobStatus.COMPLETED);
@@ -98,7 +115,7 @@ public class ReconciliationService {
     @Transactional
     public ReconciliationJob failJob(UUID jobId, String errorMessage) {
 
-        ReconciliationJob job = getJobOrThrow(jobId);
+        ReconciliationJob job = getJobForUpdateOrThrow(jobId);
 
         if (job.getStatus() != JobStatus.PROCESSING) {
             throw new ConflictException(
@@ -106,7 +123,7 @@ public class ReconciliationService {
         }
 
         job.setStatus(JobStatus.FAILED);
-        job.setErrorMessage(errorMessage);
+        job.setErrorMessage("Reconciliation processing failed");
         job.setCompletedAt(LocalDateTime.now());
 
         return job;
@@ -116,7 +133,16 @@ public class ReconciliationService {
      * Retrieves all results belonging to a reconciliation job.
      */
     public List<ReconciliationResult> getResultsByJobId(UUID jobId) {
-        return resultRepository.findByJobId(jobId);
+        return getResultsByJobId(
+                jobId, null, new Pagination(0, 0, false));
+    }
+
+    public List<ReconciliationResult> getResultsByJobId(
+            UUID jobId,
+            ReconciliationStatus status,
+            Pagination pagination) {
+        getJobOrThrow(jobId);
+        return resultRepository.findByJobId(jobId, status, pagination);
     }
 
     /**
@@ -124,8 +150,32 @@ public class ReconciliationService {
      */
     public List<ReconciliationResult> getResultsByJobIdAndStatus(
             UUID jobId, ReconciliationStatus status) {
+        return getResultsByJobId(
+                jobId, status, new Pagination(0, 0, false));
+    }
 
-        return resultRepository.findByJobIdAndStatus(jobId, status);
+    public long countResultsByJobId(
+            UUID jobId, ReconciliationStatus status) {
+        getJobOrThrow(jobId);
+        return resultRepository.countByJobId(jobId, status);
+    }
+
+    /**
+     * Returns source-transaction totals and persisted result counts by status.
+     */
+    public ReconciliationStatisticsResponse getStatistics(UUID jobId) {
+        ReconciliationJob job = getJobOrThrow(jobId);
+        return new ReconciliationStatisticsResponse(
+                job.getId(),
+                job.getStatus(),
+                valueOrZero(job.getTotalTransactions()),
+                valueOrZero(job.getMatchedTransactions()),
+                valueOrZero(job.getDiscrepancyCount()),
+                resultRepository.countStatusesByJobId(jobId));
+    }
+
+    private int valueOrZero(Integer value) {
+        return value == null ? 0 : value;
     }
 
     /**
@@ -136,5 +186,13 @@ public class ReconciliationService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Reconciliation job not found"));
+    }
+
+    private ReconciliationJob getJobForUpdateOrThrow(UUID jobId) {
+        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+        if (job == null) {
+            throw new ResourceNotFoundException("Reconciliation job not found");
+        }
+        return job;
     }
 }

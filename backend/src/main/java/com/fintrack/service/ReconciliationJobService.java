@@ -2,14 +2,22 @@
 package com.fintrack.service;
 
 import com.fintrack.entity.ReconciliationJob;
+import com.fintrack.entity.UploadedFile;
+import com.fintrack.enums.FileStatus;
+import com.fintrack.enums.FileType;
 import com.fintrack.enums.JobStatus;
 import com.fintrack.exception.BadRequestException;
+import com.fintrack.exception.ConflictException;
+import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.ReconciliationJobRepository;
+import com.fintrack.repository.UploadedFileRepository;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.transaction.Transactional.TxType;
 import jakarta.transaction.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,11 +32,14 @@ import java.util.UUID;
 public class ReconciliationJobService {
 
     private final ReconciliationJobRepository jobRepository;
+    private final UploadedFileRepository fileRepository;
 
     @Inject
     public ReconciliationJobService(
-            ReconciliationJobRepository jobRepository) {
+            ReconciliationJobRepository jobRepository,
+            UploadedFileRepository fileRepository) {
         this.jobRepository = jobRepository;
+        this.fileRepository = fileRepository;
     }
 
     /**
@@ -70,5 +81,62 @@ public class ReconciliationJobService {
      */
     public List<ReconciliationJob> getJobsByStatus(JobStatus status) {
         return jobRepository.findByStatus(status);
+    }
+
+    /**
+     * Locks a queued job, verifies that both source types have been imported,
+     * and commits the PROCESSING transition before execution begins.
+     */
+    @Transactional
+    public ReconciliationJob beginReconciliation(UUID jobId) {
+        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+        if (job == null) {
+            throw new ResourceNotFoundException("Reconciliation job not found");
+        }
+        if (job.getStatus() != JobStatus.QUEUED) {
+            throw new ConflictException("Only queued jobs can be started");
+        }
+
+        List<UploadedFile> files = fileRepository.findByJobId(jobId);
+        boolean hasProcessedBank = files.stream().anyMatch(file ->
+                file.getFileType() == FileType.BANK
+                        && file.getFileStatus() == FileStatus.PROCESSED);
+        boolean hasProcessedInternal = files.stream().anyMatch(file ->
+                file.getFileType() == FileType.INTERNAL
+                        && file.getFileStatus() == FileStatus.PROCESSED);
+        boolean hasPendingFiles = files.stream()
+                .filter(file -> file.getStorageKey() != null)
+                .anyMatch(file ->
+                        file.getFileStatus() == FileStatus.UPLOADED
+                                || file.getFileStatus() == FileStatus.VALIDATING
+                                || file.getFileStatus() == FileStatus.VALIDATED
+                                || file.getFileStatus() == FileStatus.PROCESSING);
+
+        if (!hasProcessedBank || !hasProcessedInternal) {
+            throw new ConflictException(
+                    "A processed BANK file and a processed INTERNAL file are required");
+        }
+        if (hasPendingFiles) {
+            throw new ConflictException(
+                    "All uploaded files must be validated and imported before reconciliation");
+        }
+
+        job.setStatus(JobStatus.PROCESSING);
+        job.setStartedAt(LocalDateTime.now());
+        return job;
+    }
+
+    /**
+     * Records a generic failure in an independent transaction after execution rollback.
+     */
+    @Transactional(TxType.REQUIRES_NEW)
+    public void markReconciliationFailed(UUID jobId) {
+        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+        if (job == null || job.getStatus() != JobStatus.PROCESSING) {
+            return;
+        }
+        job.setStatus(JobStatus.FAILED);
+        job.setErrorMessage("Reconciliation processing failed");
+        job.setCompletedAt(LocalDateTime.now());
     }
 }

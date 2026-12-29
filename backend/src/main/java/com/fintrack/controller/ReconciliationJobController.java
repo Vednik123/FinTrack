@@ -5,14 +5,20 @@ import com.fintrack.dto.CreateJobRequest;
 import com.fintrack.dto.JobResponse;
 import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.enums.JobStatus;
+import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.mapper.ReconciliationJobMapper;
 import com.fintrack.service.ReconciliationJobService;
+import com.fintrack.util.EnumParameterParser;
+import com.fintrack.util.UuidParameterParser;
 
 import jakarta.inject.Inject;
 import jakarta.validation.Valid;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
 import java.util.List;
 import java.util.UUID;
@@ -23,6 +29,7 @@ import java.util.UUID;
 @Path("/api/jobs")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
+@Tag(name = "Jobs", description = "Create, filter, and retrieve reconciliation jobs")
 public class ReconciliationJobController {
 
     private final ReconciliationJobService jobService;
@@ -37,6 +44,7 @@ public class ReconciliationJobController {
     }
 
     @POST
+    @Operation(summary = "Create a reconciliation job")
     public Response createJob(@Valid CreateJobRequest request) {
 
         ReconciliationJob job =
@@ -50,8 +58,11 @@ public class ReconciliationJobController {
     }
 
     @GET
+    @Operation(summary = "List jobs, optionally filtered by status")
     public Response getAllJobs(
-            @QueryParam("status") JobStatus status) {
+            @QueryParam("status") String statusValue) {
+        JobStatus status = EnumParameterParser.parse(
+                statusValue, JobStatus.class, "status");
 
         List<ReconciliationJob> jobs;
 
@@ -70,14 +81,12 @@ public class ReconciliationJobController {
 
     @GET
     @Path("/{jobId}")
-    public Response getJobById(@PathParam("jobId") UUID jobId) {
-
-        return jobService.getJobById(jobId)
-                .map(job -> Response.ok(
-                        jobMapper.toResponse(job)).build())
-                .orElseGet(() ->
-                        Response.status(Response.Status.NOT_FOUND)
-                                .entity("Reconciliation job not found")
-                                .build());
+    @Operation(summary = "Get a reconciliation job by UUID")
+    public Response getJobById(@PathParam("jobId") String jobIdValue) {
+        UUID jobId = UuidParameterParser.parse(jobIdValue, "jobId");
+        ReconciliationJob job = jobService.getJobById(jobId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Reconciliation job not found"));
+        return Response.ok(jobMapper.toResponse(job)).build();
     }
 }

@@ -20,9 +20,11 @@ import java.util.UUID;
 @Table(
     name = "transactions",
     indexes = {
+        @Index(name = "idx_transaction_file", columnList = "uploaded_file_id"),
         @Index(name = "idx_transaction_account", columnList = "account_number"),
         @Index(name = "idx_transaction_date", columnList = "transaction_date"),
-        @Index(name = "idx_transaction_reference", columnList = "transaction_reference")
+        @Index(name = "idx_transaction_reference", columnList = "transaction_reference"),
+        @Index(name = "idx_transaction_file_type", columnList = "uploaded_file_id, transaction_type")
     }
 )
 public class Transaction {

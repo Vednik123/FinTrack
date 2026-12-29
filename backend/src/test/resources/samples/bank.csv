@@ -1,0 +1,4 @@
+transactionReference,accountNumber,amount,currency,transactionDate,description
+REF-001,ACC-001,100.00,USD,2026-10-01,"Payment, invoice 1"
+REF-002,ACC-002,-25.50,EUR,2026-10-02,Refund
+REF-003,ACC-003,10.00,USD,2026-10-03,Bank-only transaction

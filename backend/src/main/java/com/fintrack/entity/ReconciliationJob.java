@@ -6,7 +6,10 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 import com.fintrack.enums.JobStatus;
 @Entity
-@Table(name = "reconciliation_jobs")
+@Table(
+    name = "reconciliation_jobs",
+    indexes = @Index(name = "idx_job_status_created", columnList = "status, created_at")
+)
 public class ReconciliationJob {
 
     @Id
