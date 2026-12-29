@@ -21,9 +21,10 @@ import {
 interface AuthContextValue {
   user: AuthUser | null
   isReady: boolean
+  initializationError: string | null
   signIn: (email: string, password: string) => Promise<AuthUser>
   signUp: (input: SignUpInput) => Promise<AuthUser>
-  signOut: () => void
+  signOut: () => Promise<void>
   updateProfile: (input: ProfileInput) => Promise<AuthUser>
 }
 
@@ -32,15 +33,24 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [isReady, setIsReady] = useState(false)
+  const [initializationError, setInitializationError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
     initializeAuth()
       .then((sessionUser) => {
-        if (!cancelled) setUser(sessionUser)
+        if (!cancelled) {
+          setUser(sessionUser)
+          setInitializationError(null)
+        }
       })
-      .catch(() => {
-        if (!cancelled) setUser(null)
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setUser(null)
+          setInitializationError(
+            error instanceof Error ? error.message : 'The authentication service is unavailable.',
+          )
+        }
       })
       .finally(() => {
         if (!cancelled) setIsReady(true)
@@ -62,9 +72,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return nextUser
   }, [])
 
-  const signOut = useCallback(() => {
-    signOutUser()
-    setUser(null)
+  const signOut = useCallback(async () => {
+    try {
+      await signOutUser()
+    } finally {
+      setUser(null)
+    }
   }, [])
 
   const updateProfile = useCallback(async (input: ProfileInput) => {
@@ -74,8 +87,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isReady, signIn, signUp, signOut, updateProfile }),
-    [user, isReady, signIn, signUp, signOut, updateProfile],
+    () => ({ user, isReady, initializationError, signIn, signUp, signOut, updateProfile }),
+    [user, isReady, initializationError, signIn, signUp, signOut, updateProfile],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

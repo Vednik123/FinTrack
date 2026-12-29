@@ -1,6 +1,7 @@
 package com.fintrack;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.common.QuarkusTestResource;
 import org.junit.jupiter.api.Test;
 
 import static io.restassured.RestAssured.given;
@@ -10,6 +11,7 @@ import static org.hamcrest.Matchers.containsString;
  * Verifies the development-only Swagger UI and local frontend CORS configuration.
  */
 @QuarkusTest
+@QuarkusTestResource(JwtTestResource.class)
 class BackendDevConfigurationTest {
 
     @Test

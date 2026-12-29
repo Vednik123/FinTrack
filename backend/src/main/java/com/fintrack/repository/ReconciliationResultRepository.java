@@ -50,6 +50,32 @@ public class ReconciliationResultRepository
         results.forEach(this::persist);
     }
 
+    public List<ReconciliationResult> findDiscrepanciesByOwnerId(UUID ownerId) {
+        return find(
+                "select distinct result from ReconciliationResult result "
+                        + "join fetch result.reconciliationJob job "
+                        + "left join fetch result.bankTransaction bank "
+                        + "left join fetch result.internalTransaction internal "
+                        + "where job.owner.id = ?1 and result.status <> ?2 "
+                        + "order by result.createdAt desc, result.id",
+                ownerId,
+                ReconciliationStatus.MATCHED).list();
+    }
+
+    public ReconciliationResult findByIdAndOwnerId(
+            UUID resultId, UUID ownerId) {
+        return find(
+                "select distinct result from ReconciliationResult result "
+                        + "join fetch result.reconciliationJob job "
+                        + "left join fetch result.bankTransaction "
+                        + "left join fetch result.internalTransaction "
+                        + "where result.id = ?1 and job.owner.id = ?2 "
+                        + "and result.status <> ?3",
+                resultId,
+                ownerId,
+                ReconciliationStatus.MATCHED).firstResult();
+    }
+
     public long countByJobIdAndStatus(UUID jobId, ReconciliationStatus status) {
         return count("reconciliationJob.id = ?1 and status = ?2", jobId, status);
     }
@@ -81,5 +107,43 @@ public class ReconciliationResultRepository
                     (Long) row[1]);
         }
         return counts;
+    }
+
+    public Map<ReconciliationStatus, Long> countStatusesByOwnerId(UUID ownerId) {
+        List<Object[]> rows = getEntityManager().createQuery(
+                        "select result.status, count(result) "
+                                + "from ReconciliationResult result "
+                                + "where result.reconciliationJob.owner.id = :ownerId "
+                                + "group by result.status",
+                        Object[].class)
+                .setParameter("ownerId", ownerId)
+                .getResultList();
+        Map<ReconciliationStatus, Long> counts =
+                new EnumMap<>(ReconciliationStatus.class);
+        for (ReconciliationStatus status : ReconciliationStatus.values()) {
+            counts.put(status, 0L);
+        }
+        for (Object[] row : rows) {
+            counts.put(
+                    (ReconciliationStatus) row[0],
+                    (Long) row[1]);
+        }
+        return counts;
+    }
+
+    public List<Object[]> findStatusByTransactionIds(
+            List<UUID> transactionIds) {
+        if (transactionIds.isEmpty()) {
+            return List.of();
+        }
+        return getEntityManager().createQuery(
+                        "select result.bankTransaction.id, result.internalTransaction.id, "
+                                + "result.status, result.reconciliationJob.id "
+                                + "from ReconciliationResult result "
+                                + "where result.bankTransaction.id in :transactionIds "
+                                + "or result.internalTransaction.id in :transactionIds",
+                        Object[].class)
+                .setParameter("transactionIds", transactionIds)
+                .getResultList();
     }
 }

@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -16,41 +15,20 @@ import type {
   ProcessingJob,
   ReconciliationOptions,
   ReconciliationResult,
+  ReconciliationResultStatus,
   ReconciliationRun,
   Report,
   TransactionSource,
   UploadedFile,
   WorkspaceSettings,
 } from '@/types'
-import { activitySeries, mockTransactions } from '@/data/mockTransactions'
-import {
-  BASE_RUN_ID,
-  mockDiscrepancies,
-  mockReconciliationResults,
-  mockRuns,
-} from '@/data/mockReconciliation'
-import { buildJobSteps, mockJobs } from '@/data/mockJobs'
-import { mockReports } from '@/data/mockReports'
-import { buildTransactionsCsv, uploadHistorySeed } from '@/data/mockUploads'
-import { parseCsv } from '@/lib/csv'
-import {
-  BANK_COLUMNS,
-  INTERNAL_COLUMNS,
-  findMissingColumns,
-  parseRecords,
-  reconcile,
-  type ReconciliationSummary,
-} from '@/lib/reconcile'
-import { sleep } from '@/lib/utils'
+import { buildJobSteps } from '@/lib/jobSteps'
+import { summarizeResults, type ReconciliationSummary } from '@/lib/reconcile'
+import { api, type ApiDashboard, type ApiJob, type ApiUploadedFile } from '@/services/api'
 import { useAuth } from '@/hooks/useAuth'
 
-export interface StagedFileInput {
-  name: string
-  size: number
-  content: string
-}
-
 export interface StartReconciliationParams {
+  jobId: string
   bankUploadId: string
   internalUploadId: string
   options: ReconciliationOptions
@@ -63,11 +41,37 @@ export interface StartReconciliationResult {
   summary: ReconciliationSummary
 }
 
+type WorkspaceSettingsPatch = Partial<Omit<WorkspaceSettings, 'profile'>> & {
+  profile?: Pick<WorkspaceSettings['profile'], 'name' | 'email'>
+}
+
+export interface DashboardMetrics {
+  totalTransactions: number
+  matchedTransactions: number
+  discrepancies: number
+  totalJobs: number
+  processingJobs: number
+  totalTransactionsChange: number
+  matchRate: number
+  discrepancyRate: number
+}
+
+const EMPTY_METRICS: DashboardMetrics = {
+  totalTransactions: 0,
+  matchedTransactions: 0,
+  discrepancies: 0,
+  totalJobs: 0,
+  processingJobs: 0,
+  totalTransactionsChange: 0,
+  matchRate: 0,
+  discrepancyRate: 0,
+}
+
 export const defaultSettings: WorkspaceSettings = {
   general: {
     workspaceName: 'FinTrack Operations',
     defaultCurrency: 'INR',
-    timeZone: 'Asia/Kolkata (GMT+05:30)',
+    timeZone: 'UTC',
   },
   reconciliation: {
     criteria: { accountId: true, amount: true, currency: true, date: true },
@@ -75,9 +79,9 @@ export const defaultSettings: WorkspaceSettings = {
     amountTolerance: 0,
   },
   profile: {
-    name: 'Vedant Nikam',
-    email: 'vedant.nikam@fintrack.io',
-    role: 'Administrator',
+    name: '',
+    email: '',
+    role: 'FINANCE_ANALYST',
   },
   notifications: {
     processingCompleted: true,
@@ -95,349 +99,419 @@ interface WorkspaceContextValue {
   reports: Report[]
   settings: WorkspaceSettings
   activity: ActivityPoint[]
-  stageFile: (file: StagedFileInput, source: TransactionSource) => UploadedFile
-  removeFile: (uploadId: string) => void
+  successTrend: ApiDashboard['successTrend']
+  metrics: DashboardMetrics
+  resultCounts: ApiDashboard['resultCounts']
+  isLoading: boolean
+  loadError: string | null
+  refresh: () => Promise<void>
+  loadResults: (jobId: string) => Promise<ReconciliationResult[]>
+  createJob: (name: string) => Promise<ProcessingJob>
+  stageFile: (file: File, source: TransactionSource, jobId: string) => Promise<UploadedFile>
   startReconciliation: (params: StartReconciliationParams) => Promise<StartReconciliationResult>
-  updateDiscrepancy: (id: string, patch: { status?: DiscrepancyStatus; resolutionNote?: string }) => void
-  resolveResult: (result: ReconciliationResult, note?: string) => Discrepancy
-  updateSettings: (patch: Partial<WorkspaceSettings>) => Promise<void>
+  updateDiscrepancy: (
+    id: string,
+    patch: { status: DiscrepancyStatus; resolutionNote?: string },
+  ) => Promise<void>
+  resolveResult: (result: ReconciliationResult, note?: string) => Promise<Discrepancy>
+  updateSettings: (patch: WorkspaceSettingsPatch) => Promise<void>
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
 
-function localIso(date = new Date()) {
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+function fileStatus(status: ApiUploadedFile['fileStatus']): UploadedFile['status'] {
+  switch (status) {
+    case 'UPLOADED':
+      return 'READY'
+    case 'VALIDATING':
+    case 'PROCESSING':
+      return 'PROCESSING'
+    case 'VALIDATED':
+    case 'PROCESSED':
+      return 'COMPLETED'
+    case 'INVALID':
+      return 'FAILED'
+  }
 }
 
-function seedFileContents() {
-  const map = new Map<string, string>()
-  const bankCsv = buildTransactionsCsv(mockTransactions, 'BANK')
-  const internalCsv = buildTransactionsCsv(mockTransactions, 'INTERNAL')
-  for (const upload of uploadHistorySeed) {
-    if (upload.status === 'COMPLETED') {
-      map.set(upload.id, upload.source === 'BANK' ? bankCsv : internalCsv)
-    }
+function mapFile(file: ApiUploadedFile): UploadedFile {
+  return {
+    id: file.id,
+    fileName: file.originalFileName,
+    source: file.fileType,
+    size: file.fileSize,
+    uploadedAt: file.uploadedAt,
+    status: fileStatus(file.fileStatus),
+    recordsImported: file.importedRecordCount ?? 0,
+    runId: null,
+    jobId: file.jobId,
+    jobName: file.jobName,
   }
-  return map
+}
+
+function mapJob(job: ApiJob, files: UploadedFile[]): ProcessingJob {
+  const jobFiles = files.filter((file) => file.jobId === job.id)
+  const startedAt = job.startedAt ?? job.createdAt
+  const totalRecords = job.totalTransactions ?? 0
+  const completed = job.status === 'COMPLETED'
+  const failed = job.status === 'FAILED'
+  const progress = completed || failed ? 100 : 0
+  return {
+    id: job.id,
+    type: 'Reconciliation',
+    sourceFile: jobFiles.map((file) => file.fileName).join(', ') || job.jobName,
+    recordsProcessed: completed ? totalRecords : 0,
+    totalRecords,
+    recordsFailed: failed ? totalRecords : 0,
+    progress,
+    status: job.status,
+    startedAt,
+    completedAt: job.completedAt,
+    durationSeconds:
+      job.startedAt && job.completedAt
+        ? Math.max(0, Math.round((Date.parse(job.completedAt) - Date.parse(job.startedAt)) / 1000))
+        : null,
+    errorDetails: job.errorMessage ?? undefined,
+    steps: buildJobSteps('Reconciliation', job.status, startedAt, { progress }),
+  }
+}
+
+function mapRun(job: ApiJob, files: UploadedFile[]): ReconciliationRun | null {
+  if (job.status === 'QUEUED') return null
+  const jobFiles = files.filter((file) => file.jobId === job.id)
+  const total = job.totalTransactions ?? 0
+  const matched = job.matchedTransactions ?? 0
+  return {
+    id: job.id,
+    bankFile: jobFiles.find((file) => file.source === 'BANK')?.fileName ?? 'Bank file',
+    internalFile: jobFiles.find((file) => file.source === 'INTERNAL')?.fileName ?? 'Internal file',
+    totalRecords: total,
+    matched,
+    discrepancies: job.discrepancyCount ?? 0,
+    status:
+      job.status === 'COMPLETED'
+        ? 'COMPLETED'
+        : job.status === 'FAILED'
+          ? 'FAILED'
+          : 'PROCESSING',
+    date: job.completedAt ?? job.startedAt ?? job.createdAt,
+    durationSeconds:
+      job.startedAt && job.completedAt
+        ? Math.max(0, Math.round((Date.parse(job.completedAt) - Date.parse(job.startedAt)) / 1000))
+        : null,
+  }
+}
+
+function mapResult(result: Awaited<ReturnType<typeof api.getResults>>[number]): ReconciliationResult {
+  const bank = result.bankTransaction
+  const internal = result.internalTransaction
+  return {
+    id: result.id,
+    runId: result.jobId,
+    accountId: bank?.accountNumber ?? internal?.accountNumber ?? '—',
+    bankTransactionId: bank?.transactionReference ?? null,
+    internalReferenceId: internal?.transactionReference ?? null,
+    bankAmount: bank?.amount ?? null,
+    internalAmount: internal?.amount ?? null,
+    bankDate: bank?.transactionDate ?? null,
+    internalDate: internal?.transactionDate ?? null,
+    bankDescription: bank?.description,
+    internalDescription: internal?.description,
+    currency: bank?.currency ?? internal?.currency ?? 'INR',
+    status: result.status as ReconciliationResultStatus,
+    difference: result.differenceAmount,
+  }
+}
+
+function mapDiscrepancy(
+  discrepancy: Awaited<ReturnType<typeof api.getDiscrepancies>>[number],
+): Discrepancy {
+  return {
+    ...discrepancy,
+    type: discrepancy.type as DiscrepancyType,
+    resolutionNote: discrepancy.resolutionNote ?? undefined,
+  }
+}
+
+function mapDashboard(dashboard: ApiDashboard) {
+  return {
+    metrics: dashboard.metrics,
+    resultCounts: dashboard.resultCounts,
+    activity: dashboard.activity.map((point) => ({
+      ...point,
+      date: `${point.date}T00:00:00`,
+    })),
+  }
+}
+
+function reportsFromRuns(runs: ReconciliationRun[]): Report[] {
+  return runs
+    .filter((run) => run.status === 'COMPLETED')
+    .map((run) => ({
+      id: `report-${run.id}`,
+      name: `Reconciliation summary - ${run.bankFile}`,
+      runId: run.id,
+      generatedAt: run.date,
+      totalRecords: run.totalRecords,
+      status: 'COMPLETED',
+      type: 'Reconciliation Summary',
+    }))
+}
+
+function mapSettings(
+  settings: Awaited<ReturnType<typeof api.getSettings>>,
+): WorkspaceSettings {
+  return {
+    general: settings.general,
+    reconciliation: settings.reconciliation,
+    notifications: settings.notifications,
+    profile: {
+      name: settings.profile.name,
+      email: settings.profile.email,
+      role: settings.profile.role,
+    },
+  }
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { user, updateProfile } = useAuth()
-  const [runs, setRuns] = useState<ReconciliationRun[]>(mockRuns)
-  const [resultsByRun, setResultsByRun] = useState<Record<string, ReconciliationResult[]>>({
-    [BASE_RUN_ID]: mockReconciliationResults,
-  })
-  const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>(mockDiscrepancies)
-  const [jobs, setJobs] = useState<ProcessingJob[]>(mockJobs)
-  const [uploads, setUploads] = useState<UploadedFile[]>(uploadHistorySeed)
-  const [reports] = useState<Report[]>(mockReports)
-  const [settings, setSettings] = useState<WorkspaceSettings>(() => ({
-    ...defaultSettings,
-    profile: {
-      name: user?.name ?? defaultSettings.profile.name,
-      email: user?.email ?? defaultSettings.profile.email,
-      role: user?.role ?? defaultSettings.profile.role,
-    },
-  }))
+  const [runs, setRuns] = useState<ReconciliationRun[]>([])
+  const [resultsByRun, setResultsByRun] = useState<Record<string, ReconciliationResult[]>>({})
+  const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>([])
+  const [jobs, setJobs] = useState<ProcessingJob[]>([])
+  const [uploads, setUploads] = useState<UploadedFile[]>([])
+  const [reports, setReports] = useState<Report[]>([])
+  const [settings, setSettings] = useState<WorkspaceSettings>(defaultSettings)
+  const [activity, setActivity] = useState<ActivityPoint[]>([])
+  const [successTrend, setSuccessTrend] = useState<ApiDashboard['successTrend']>([])
+  const [metrics, setMetrics] = useState<DashboardMetrics>(EMPTY_METRICS)
+  const [resultCounts, setResultCounts] = useState<ApiDashboard['resultCounts']>({})
+  const [isLoading, setIsLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  const fileContentsRef = useRef<Map<string, string> | null>(null)
-  if (fileContentsRef.current === null) {
-    fileContentsRef.current = seedFileContents()
-  }
-
-  const uploadCounterRef = useRef(4108)
-  const runCounterRef = useRef(2041)
-  const jobCounterRef = useRef(3062)
-  const discrepancyCounterRef = useRef(1016)
-
-  // Seeded in-flight jobs advance slowly so the jobs console reads as live without ever finishing.
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      setJobs((previous) =>
-        previous.map((job) => {
-          if (job.status !== 'PROCESSING' || !job.autoProgress || job.progress >= 92) return job
-          const progress = Math.min(92, job.progress + 1)
-          return {
-            ...job,
-            progress,
-            recordsProcessed: Math.min(job.totalRecords, Math.round((job.totalRecords * progress) / 100)),
-          }
-        }),
-      )
-    }, 6000)
-    return () => window.clearInterval(interval)
-  }, [])
-
-  const stageFile = useCallback((file: StagedFileInput, source: TransactionSource) => {
-    const upload: UploadedFile = {
-      id: `UP-${++uploadCounterRef.current}`,
-      fileName: file.name,
-      source,
-      size: file.size,
-      uploadedAt: localIso(),
-      status: 'READY',
-      recordsImported: 0,
-      runId: null,
+  const refresh = useCallback(async () => {
+    if (!user) {
+      setRuns([])
+      setResultsByRun({})
+      setDiscrepancies([])
+      setJobs([])
+      setUploads([])
+      setReports([])
+      setSettings(defaultSettings)
+      setActivity([])
+      setSuccessTrend([])
+      setMetrics(EMPTY_METRICS)
+      setResultCounts({})
+      return
     }
-    fileContentsRef.current?.set(upload.id, file.content)
-    setUploads((previous) => [upload, ...previous])
-    return upload
+
+    setIsLoading(true)
+    setLoadError(null)
+    try {
+      const [apiJobs, apiFiles, apiDiscrepancies, apiSettings, apiDashboard] =
+        await Promise.all([
+          api.getJobs(),
+          api.getFiles(),
+          api.getDiscrepancies(),
+          api.getSettings(),
+          api.getDashboard(),
+        ])
+      const mappedFiles = apiFiles.map(mapFile)
+      const mappedJobs = apiJobs.map((job) => mapJob(job, mappedFiles))
+      const mappedRuns = apiJobs
+        .map((job) => mapRun(job, mappedFiles))
+        .filter((run): run is ReconciliationRun => run !== null)
+      const dashboard = mapDashboard(apiDashboard)
+
+      setUploads(mappedFiles)
+      setJobs(mappedJobs)
+      setRuns(mappedRuns)
+      setDiscrepancies(apiDiscrepancies.map(mapDiscrepancy))
+      setSettings(mapSettings(apiSettings))
+      setActivity(dashboard.activity)
+      setSuccessTrend(apiDashboard.successTrend)
+      setMetrics(dashboard.metrics)
+      setResultCounts(dashboard.resultCounts)
+      setReports(reportsFromRuns(mappedRuns))
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Workspace data could not be loaded from the FinTrack API.',
+      )
+      throw error
+    } finally {
+      setIsLoading(false)
+    }
+  }, [user])
+
+  const loadResults = useCallback(async (jobId: string) => {
+    const results = (await api.getResults(jobId)).map(mapResult)
+    setResultsByRun((previous) => ({ ...previous, [jobId]: results }))
+    return results
   }, [])
 
-  const removeFile = useCallback((uploadId: string) => {
-    fileContentsRef.current?.delete(uploadId)
-    setUploads((previous) => previous.filter((upload) => upload.id !== uploadId))
+  useEffect(() => {
+    void refresh().catch(() => undefined)
+  }, [refresh])
+
+  const createJob = useCallback(async (name: string) => {
+    const created = await api.createJob(name)
+    const mapped = mapJob(created, [])
+    setJobs((previous) => [mapped, ...previous])
+    return mapped
+  }, [])
+
+  const stageFile = useCallback(async (file: File, source: TransactionSource, jobId: string) => {
+    const uploaded = mapFile(await api.uploadFile(jobId, file, source))
+    setUploads((previous) => [uploaded, ...previous.filter((item) => item.id !== uploaded.id)])
+    return uploaded
   }, [])
 
   const startReconciliation = useCallback(
-    async ({ bankUploadId, internalUploadId, options, onProgress }: StartReconciliationParams) => {
-      const bankUpload = uploads.find((upload) => upload.id === bankUploadId)
-      const internalUpload = uploads.find((upload) => upload.id === internalUploadId)
-
-      if (!bankUpload || !internalUpload) {
-        throw new Error('Select both a bank statement and an internal ledger to continue.')
+    async ({
+      jobId,
+      bankUploadId,
+      internalUploadId,
+      options,
+      onProgress,
+    }: StartReconciliationParams) => {
+      const jobFiles = (await api.getFilesByJob(jobId)).map(mapFile)
+      const bankFile = jobFiles.find((file) => file.id === bankUploadId)
+      const internalFile = jobFiles.find((file) => file.id === internalUploadId)
+      if (!bankFile || !internalFile) {
+        throw new Error('Select both uploaded files before starting reconciliation.')
       }
-      if (bankUpload.source !== 'BANK') {
-        throw new Error(`${bankUpload.fileName} is not a bank statement. Choose a bank CSV for the bank source.`)
-      }
-      if (internalUpload.source !== 'INTERNAL') {
-        throw new Error(`${internalUpload.fileName} is not an internal ledger. Choose an internal CSV for the internal source.`)
-      }
-
-      const bankContent = fileContentsRef.current?.get(bankUploadId)
-      const internalContent = fileContentsRef.current?.get(internalUploadId)
-      if (!bankContent || !internalContent) {
-        throw new Error('The selected files are no longer available. Upload them again to continue.')
-      }
-
-      const bankCsv = parseCsv(bankContent)
-      const internalCsv = parseCsv(internalContent)
-
-      const missingBank = findMissingColumns(bankCsv.headers, BANK_COLUMNS)
-      if (missingBank.length > 0) {
-        throw new Error(`${bankUpload.fileName} is missing required column${missingBank.length > 1 ? 's' : ''}: ${missingBank.join(', ')}.`)
-      }
-      const missingInternal = findMissingColumns(internalCsv.headers, INTERNAL_COLUMNS)
-      if (missingInternal.length > 0) {
-        throw new Error(`${internalUpload.fileName} is missing required column${missingInternal.length > 1 ? 's' : ''}: ${missingInternal.join(', ')}.`)
+      if (
+        bankFile.jobId !== jobId ||
+        internalFile.jobId !== jobId ||
+        bankFile.source !== 'BANK' ||
+        internalFile.source !== 'INTERNAL'
+      ) {
+        throw new Error('Choose one BANK file and one INTERNAL file from the same queued job.')
       }
 
-      const bankRecords = parseRecords(bankCsv.rows, 'transaction_id')
-      const internalRecords = parseRecords(internalCsv.rows, 'reference_id')
-
-      if (bankRecords.records.length === 0) {
-        throw new Error(`No valid records were found in ${bankUpload.fileName}. Check the amount and transaction_date columns.`)
-      }
-      if (internalRecords.records.length === 0) {
-        throw new Error(`No valid records were found in ${internalUpload.fileName}. Check the amount and transaction_date columns.`)
-      }
-
-      const runId = `RUN-${++runCounterRef.current}`
-      const jobId = `JOB-${++jobCounterRef.current}`
-      const startedAt = new Date()
-      const startedIso = localIso(startedAt)
-      const jobTotal = bankRecords.records.length + internalRecords.records.length
-      const { results, summary } = reconcile(bankRecords.records, internalRecords.records, options, runId)
-
-      const pendingRun: ReconciliationRun = {
-        id: runId,
-        bankFile: bankUpload.fileName,
-        internalFile: internalUpload.fileName,
-        totalRecords: results.length,
-        matched: 0,
-        discrepancies: 0,
-        status: 'PROCESSING',
-        date: startedIso,
-        durationSeconds: null,
-        note: 'Matching transactions against internal ledger.',
-      }
-
-      const pendingJob: ProcessingJob = {
-        id: jobId,
-        type: 'Reconciliation',
-        sourceFile: bankUpload.fileName,
-        recordsProcessed: 0,
-        totalRecords: jobTotal,
-        recordsFailed: 0,
-        progress: 4,
-        status: 'PROCESSING',
-        startedAt: startedIso,
-        completedAt: null,
-        durationSeconds: null,
-        steps: buildJobSteps('Reconciliation', 'PROCESSING', startedIso, { progress: 4 }),
-      }
-
-      setRuns((previous) => [pendingRun, ...previous])
-      setJobs((previous) => [pendingJob, ...previous])
-      setUploads((previous) =>
-        previous.map((upload) =>
-          upload.id === bankUploadId || upload.id === internalUploadId
-            ? { ...upload, status: 'PROCESSING' as const, runId }
-            : upload,
-        ),
-      )
-
-      const stages = [
-        { percent: 24, stage: 'Parsing CSV files' },
-        { percent: 52, stage: 'Validating records' },
-        { percent: 79, stage: 'Matching transactions' },
-        { percent: 100, stage: 'Finalising results' },
-      ]
-
-      for (const stage of stages) {
-        await sleep(480)
-        onProgress?.(stage.percent, stage.stage)
-        if (stage.percent < 100) {
-          setJobs((previous) =>
-            previous.map((job) =>
-              job.id === jobId
-                ? {
-                    ...job,
-                    progress: stage.percent,
-                    recordsProcessed: Math.round((jobTotal * stage.percent) / 100),
-                    steps: buildJobSteps('Reconciliation', 'PROCESSING', startedIso, { progress: stage.percent }),
-                  }
-                : job,
-            ),
-          )
+      onProgress?.(10, 'Validating uploaded files')
+      for (const file of [bankFile, internalFile]) {
+        if (file.status === 'READY') {
+          const result = await api.validateFile(file.id)
+          const nextFile: UploadedFile = {
+            ...file,
+            status: result.status === 'INVALID' ? 'FAILED' : 'COMPLETED',
+            recordsImported: result.importedRecordCount,
+          }
+          setUploads((previous) => previous.map((item) => item.id === file.id ? nextFile : item))
+          if (result.status === 'INVALID') {
+            const details = result.errors
+              .slice(0, 5)
+              .map((item) => `Row ${item.rowNumber} (${item.column}): ${item.message}`)
+              .join('\n')
+            throw new Error(details || result.message || `${file.fileName} is not a valid CSV.`)
+          }
         }
       }
-
-      const durationSeconds = Math.max(1, Math.round((Date.now() - startedAt.getTime()) / 1000))
-      const completedIso = localIso()
-
-      const completedRun: ReconciliationRun = {
-        ...pendingRun,
-        matched: summary.matched,
-        discrepancies: results.length - summary.matched,
+      onProgress?.(35, 'Running reconciliation')
+      const completedJob = await api.startReconciliation(jobId, options)
+      if (completedJob.status !== 'COMPLETED') {
+        throw new Error(
+          completedJob.errorMessage ?? 'The reconciliation did not complete successfully.',
+        )
+      }
+      onProgress?.(80, 'Loading persisted results')
+      const results = (await api.getResults(jobId)).map(mapResult)
+      const bankName = bankFile.fileName
+      const internalName = internalFile.fileName
+      const totalRecords = completedJob.totalTransactions ?? results.length
+      const matched = completedJob.matchedTransactions ?? results.filter((item) => item.status === 'MATCHED').length
+      const run: ReconciliationRun = {
+        id: completedJob.id,
+        bankFile: bankName,
+        internalFile: internalName,
+        totalRecords,
+        matched,
+        discrepancies: completedJob.discrepancyCount ?? totalRecords - matched,
         status: 'COMPLETED',
-        durationSeconds,
-        note: undefined,
+        date: completedJob.completedAt ?? completedJob.startedAt ?? completedJob.createdAt,
+        durationSeconds:
+          completedJob.startedAt && completedJob.completedAt
+            ? Math.max(0, Math.round(
+                (Date.parse(completedJob.completedAt) - Date.parse(completedJob.startedAt)) / 1000,
+              ))
+            : null,
       }
-
-      setRuns((previous) => previous.map((run) => (run.id === runId ? completedRun : run)))
-      setResultsByRun((previous) => ({ ...previous, [runId]: results }))
-      setJobs((previous) =>
-        previous.map((job) =>
-          job.id === jobId
-            ? {
-                ...job,
-                progress: 100,
-                status: 'COMPLETED',
-                recordsProcessed: jobTotal,
-                recordsFailed: bankRecords.skipped + internalRecords.skipped,
-                completedAt: completedIso,
-                durationSeconds,
-                steps: buildJobSteps('Reconciliation', 'COMPLETED', startedIso, { durationSeconds }),
-              }
-            : job,
-        ),
-      )
-      setUploads((previous) =>
-        previous.map((upload) => {
-          if (upload.id === bankUploadId) {
-            return { ...upload, status: 'COMPLETED' as const, runId, recordsImported: bankRecords.records.length }
-          }
-          if (upload.id === internalUploadId) {
-            return { ...upload, status: 'COMPLETED' as const, runId, recordsImported: internalRecords.records.length }
-          }
-          return upload
-        }),
-      )
-
-      const newDiscrepancies: Discrepancy[] = results
-        .filter((result) => result.status !== 'MATCHED')
-        .map((result) => ({
-          id: `DISC-${++discrepancyCounterRef.current}`,
-          runId,
-          accountId: result.accountId,
-          bankTransactionId: result.bankTransactionId,
-          internalReferenceId: result.internalReferenceId,
-          type: result.status as DiscrepancyType,
-          bankAmount: result.bankAmount,
-          internalAmount: result.internalAmount,
-          bankDate: result.bankDate,
-          internalDate: result.internalDate,
-          currency: result.currency,
-          difference: result.difference,
-          status: 'OPEN' as const,
-          createdDate: completedIso,
-        }))
-
-      if (newDiscrepancies.length > 0) {
-        setDiscrepancies((previous) => [...newDiscrepancies, ...previous])
+      setRuns((previous) => [run, ...previous.filter((item) => item.id !== run.id)])
+      setResultsByRun((previous) => ({ ...previous, [run.id]: results }))
+      setJobs((previous) => [
+        mapJob(completedJob, [bankFile, internalFile]),
+        ...previous.filter((item) => item.id !== completedJob.id),
+      ])
+      onProgress?.(100, 'Reconciliation complete')
+      void refresh().catch(() => undefined)
+      const summary = summarizeResults(results)
+      return {
+        run,
+        results,
+        summary: { comparisons: results.length, ...summary },
       }
-
-      return { run: completedRun, results, summary }
     },
-    [uploads],
+    [refresh],
   )
 
   const updateDiscrepancy = useCallback(
-    (id: string, patch: { status?: DiscrepancyStatus; resolutionNote?: string }) => {
+    async (
+      id: string,
+      patch: { status: DiscrepancyStatus; resolutionNote?: string },
+    ) => {
+      const updated = mapDiscrepancy(await api.updateDiscrepancy(id, patch))
       setDiscrepancies((previous) =>
-        previous.map((discrepancy) => (discrepancy.id === id ? { ...discrepancy, ...patch } : discrepancy)),
+        previous.map((item) => item.id === id ? updated : item),
       )
     },
     [],
   )
 
   const resolveResult = useCallback(
-    (result: ReconciliationResult, note?: string) => {
-      const trimmedNote = note?.trim()
-      const existing = discrepancies.find(
-        (discrepancy) =>
-          discrepancy.runId === result.runId &&
-          discrepancy.accountId === result.accountId &&
-          discrepancy.bankTransactionId === result.bankTransactionId &&
-          discrepancy.internalReferenceId === result.internalReferenceId,
-      )
-
-      if (existing) {
-        const updated: Discrepancy = {
-          ...existing,
-          status: 'RESOLVED',
-          resolutionNote:
-            trimmedNote || existing.resolutionNote || 'Marked as resolved during reconciliation review.',
-        }
-        setDiscrepancies((previous) =>
-          previous.map((discrepancy) => (discrepancy.id === existing.id ? updated : discrepancy)),
-        )
-        return updated
-      }
-
-      const created: Discrepancy = {
-        id: `DISC-${++discrepancyCounterRef.current}`,
-        runId: result.runId,
-        accountId: result.accountId,
-        bankTransactionId: result.bankTransactionId,
-        internalReferenceId: result.internalReferenceId,
-        type: result.status as DiscrepancyType,
-        bankAmount: result.bankAmount,
-        internalAmount: result.internalAmount,
-        bankDate: result.bankDate,
-        internalDate: result.internalDate,
-        currency: result.currency,
-        difference: result.difference,
+    async (result: ReconciliationResult, note?: string) => {
+      const updated = mapDiscrepancy(await api.updateDiscrepancy(result.id, {
         status: 'RESOLVED',
-        createdDate: localIso(),
-        resolutionNote: trimmedNote || 'Marked as resolved during reconciliation review.',
-      }
-      setDiscrepancies((previous) => [created, ...previous])
-      return created
+        resolutionNote: note?.trim() || undefined,
+      }))
+      setDiscrepancies((previous) =>
+        previous.map((item) => item.id === updated.id ? updated : item),
+      )
+      return updated
     },
-    [discrepancies],
+    [],
   )
 
   const updateSettings = useCallback(
-    async (patch: Partial<WorkspaceSettings>) => {
+    async (patch: WorkspaceSettingsPatch) => {
+      let currentSettings = settings
       if (patch.profile) {
-        await updateProfile(patch.profile)
+        const profile = await updateProfile({
+          name: patch.profile.name,
+          email: patch.profile.email,
+        })
+        currentSettings = {
+          ...currentSettings,
+          profile: { ...profile },
+        }
       }
-      setSettings((previous) => ({ ...previous, ...patch }))
+      const nextSettings = {
+        ...currentSettings,
+        ...patch,
+        profile: patch.profile
+          ? { ...currentSettings.profile, ...patch.profile }
+          : currentSettings.profile,
+      }
+      const persisted = await api.updateSettings({
+        general: nextSettings.general,
+        reconciliation: nextSettings.reconciliation,
+        notifications: nextSettings.notifications,
+      })
+      setSettings(mapSettings(persisted))
     },
-    [updateProfile],
+    [settings, updateProfile],
   )
 
   const value = useMemo<WorkspaceContextValue>(
@@ -449,9 +523,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       uploads,
       reports,
       settings,
-      activity: activitySeries,
+      activity,
+      successTrend,
+      metrics,
+      resultCounts,
+      isLoading,
+      loadError,
+      refresh,
+      loadResults,
+      createJob,
       stageFile,
-      removeFile,
       startReconciliation,
       updateDiscrepancy,
       resolveResult,
@@ -465,8 +546,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       uploads,
       reports,
       settings,
+      activity,
+      successTrend,
+      metrics,
+      resultCounts,
+      isLoading,
+      loadError,
+      refresh,
+      loadResults,
+      createJob,
       stageFile,
-      removeFile,
       startReconciliation,
       updateDiscrepancy,
       resolveResult,

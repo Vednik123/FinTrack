@@ -2,7 +2,7 @@ import { Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { SAMPLE_BANK_CSV, SAMPLE_INTERNAL_CSV } from '@/data/mockUploads'
+import { SAMPLE_BANK_CSV, SAMPLE_INTERNAL_CSV } from '@/lib/uploadSamples'
 import { downloadFile } from '@/lib/utils'
 
 interface ColumnSpec {
@@ -11,20 +11,20 @@ interface ColumnSpec {
 }
 
 const BANK_COLUMN_SPECS: ColumnSpec[] = [
-  { name: 'transaction_id', hint: 'Unique bank transaction reference' },
-  { name: 'account_id', hint: 'Internal account identifier' },
+  { name: 'transactionReference', hint: 'Unique bank transaction reference' },
+  { name: 'accountNumber', hint: 'Internal account identifier' },
   { name: 'amount', hint: 'Decimal value, no currency symbols' },
   { name: 'currency', hint: 'ISO code, e.g. INR' },
-  { name: 'transaction_date', hint: 'yyyy-mm-dd' },
+  { name: 'transactionDate', hint: 'yyyy-mm-dd' },
   { name: 'description', hint: 'Narration text' },
 ]
 
 const INTERNAL_COLUMN_SPECS: ColumnSpec[] = [
-  { name: 'reference_id', hint: 'Unique internal ledger reference' },
-  { name: 'account_id', hint: 'Internal account identifier' },
+  { name: 'transactionReference', hint: 'Unique internal ledger reference' },
+  { name: 'accountNumber', hint: 'Internal account identifier' },
   { name: 'amount', hint: 'Decimal value, no currency symbols' },
   { name: 'currency', hint: 'ISO code, e.g. INR' },
-  { name: 'transaction_date', hint: 'yyyy-mm-dd' },
+  { name: 'transactionDate', hint: 'yyyy-mm-dd' },
   { name: 'description', hint: 'Ledger narration text' },
 ]
 
@@ -51,7 +51,7 @@ export function CsvRequirements() {
         <div>
           <CardTitle>CSV Format Requirements</CardTitle>
           <CardDescription>
-            Files must be UTF-8 CSV with a header row and the columns below. Extra columns are ignored.
+            Files must be UTF-8 CSV with a header row and the required columns below. Header names are case-insensitive; description is optional.
           </CardDescription>
         </div>
       </CardHeader>
@@ -101,8 +101,7 @@ export function CsvRequirements() {
         </div>
       </div>
       <p className="border-t border-border px-5 py-3 text-[12px] text-muted-foreground">
-        Tip: upload both sample files to see matched, mismatched, missing and duplicate records end to end. Dates also
-        accept dd/mm/yyyy; amounts accept commas and the ₹ symbol.
+        Tip: upload both files under the same reconciliation job. Dates use yyyy-mm-dd and amounts use decimal numbers.
       </p>
     </Card>
   )

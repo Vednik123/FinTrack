@@ -10,6 +10,7 @@ import com.fintrack.exception.BadRequestException;
 import com.fintrack.exception.ConflictException;
 import com.fintrack.exception.ResourceNotFoundException;
 import com.fintrack.repository.ReconciliationJobRepository;
+import com.fintrack.repository.AppUserRepository;
 import com.fintrack.repository.UploadedFileRepository;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -33,20 +34,23 @@ public class ReconciliationJobService {
 
     private final ReconciliationJobRepository jobRepository;
     private final UploadedFileRepository fileRepository;
+    private final AppUserRepository userRepository;
 
     @Inject
     public ReconciliationJobService(
             ReconciliationJobRepository jobRepository,
-            UploadedFileRepository fileRepository) {
+            UploadedFileRepository fileRepository,
+            AppUserRepository userRepository) {
         this.jobRepository = jobRepository;
         this.fileRepository = fileRepository;
+        this.userRepository = userRepository;
     }
 
     /**
      * Creates a new reconciliation job with QUEUED status.
      */
     @Transactional
-    public ReconciliationJob createJob(String jobName) {
+    public ReconciliationJob createJob(String jobName, UUID ownerId) {
 
         if (jobName == null || jobName.isBlank()) {
             throw new BadRequestException("Job name cannot be empty");
@@ -56,6 +60,9 @@ public class ReconciliationJobService {
 
         job.setJobName(jobName);
         job.setStatus(JobStatus.QUEUED);
+        job.setOwner(userRepository.findByIdOptional(ownerId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Authenticated account not found")));
 
         jobRepository.persist(job);
 
@@ -65,22 +72,23 @@ public class ReconciliationJobService {
     /**
      * Retrieves a reconciliation job using its UUID.
      */
-    public Optional<ReconciliationJob> getJobById(UUID jobId) {
-        return jobRepository.findByIdOptional(jobId);
+    public Optional<ReconciliationJob> getJobById(UUID jobId, UUID ownerId) {
+        return Optional.ofNullable(jobRepository.findByIdAndOwnerId(jobId, ownerId));
     }
 
     /**
      * Retrieves all reconciliation jobs.
      */
-    public List<ReconciliationJob> getAllJobs() {
-        return jobRepository.listAll();
+    public List<ReconciliationJob> getAllJobs(UUID ownerId) {
+        return jobRepository.findByOwnerId(ownerId);
     }
 
     /**
      * Retrieves reconciliation jobs having a particular status.
      */
-    public List<ReconciliationJob> getJobsByStatus(JobStatus status) {
-        return jobRepository.findByStatus(status);
+    public List<ReconciliationJob> getJobsByStatus(
+            JobStatus status, UUID ownerId) {
+        return jobRepository.findByStatusAndOwnerId(status, ownerId);
     }
 
     /**
@@ -88,8 +96,9 @@ public class ReconciliationJobService {
      * and commits the PROCESSING transition before execution begins.
      */
     @Transactional
-    public ReconciliationJob beginReconciliation(UUID jobId) {
-        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+    public ReconciliationJob beginReconciliation(UUID jobId, UUID ownerId) {
+        ReconciliationJob job =
+                jobRepository.findByIdForUpdateAndOwner(jobId, ownerId);
         if (job == null) {
             throw new ResourceNotFoundException("Reconciliation job not found");
         }
@@ -130,8 +139,9 @@ public class ReconciliationJobService {
      * Records a generic failure in an independent transaction after execution rollback.
      */
     @Transactional(TxType.REQUIRES_NEW)
-    public void markReconciliationFailed(UUID jobId) {
-        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+    public void markReconciliationFailed(UUID jobId, UUID ownerId) {
+        ReconciliationJob job =
+                jobRepository.findByIdForUpdateAndOwner(jobId, ownerId);
         if (job == null || job.getStatus() != JobStatus.PROCESSING) {
             return;
         }

@@ -20,6 +20,7 @@ const STATUS_TABS: Array<{ value: 'ALL' | DiscrepancyStatus; label: string }> = 
 const TYPE_OPTIONS: Array<{ value: DiscrepancyType; label: string }> = [
   { value: 'AMOUNT_MISMATCH', label: 'Amount mismatch' },
   { value: 'DATE_MISMATCH', label: 'Date mismatch' },
+  { value: 'REVIEW_REQUIRED', label: 'Review required' },
   { value: 'MISSING_IN_BANK', label: 'Missing in bank' },
   { value: 'MISSING_IN_INTERNAL', label: 'Missing in internal' },
   { value: 'DUPLICATE', label: 'Duplicate' },
@@ -27,6 +28,7 @@ const TYPE_OPTIONS: Array<{ value: DiscrepancyType; label: string }> = [
 
 const DIFFERENCE_TONE: Partial<Record<DiscrepancyType, string>> = {
   AMOUNT_MISMATCH: 'text-warning',
+  REVIEW_REQUIRED: 'text-warning',
   MISSING_IN_BANK: 'text-danger',
   MISSING_IN_INTERNAL: 'text-danger',
   DATE_MISMATCH: 'text-primary',

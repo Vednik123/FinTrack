@@ -2,8 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { dashboardMetrics } from '@/data/mockTransactions'
-import { reconciliationDistribution } from '@/data/mockReconciliation'
+import { useWorkspace } from '@/hooks/useWorkspace'
 import { cn, formatNumber, formatPercent } from '@/lib/utils'
 
 interface DistributionDatum {
@@ -31,7 +30,7 @@ function DistributionTooltip({ active, payload }: ChartTooltipProps) {
         {datum.label}
       </p>
       <p className="mt-1 text-[12.5px] text-muted-foreground">
-        <span className="font-medium tabular-nums text-foreground">{formatNumber(datum.value)}</span> transactions ·{' '}
+        <span className="font-medium tabular-nums text-foreground">{formatNumber(datum.value)}</span> results ·{' '}
         {formatPercent(datum.percent)}
       </p>
     </div>
@@ -39,14 +38,31 @@ function DistributionTooltip({ active, payload }: ChartTooltipProps) {
 }
 
 export function ReconciliationChart({ className }: { className?: string }) {
-  const matchRate = reconciliationDistribution[0]?.percent ?? dashboardMetrics.matchRate
+  const { resultCounts } = useWorkspace()
+  const matched = resultCounts.MATCHED ?? 0
+  const mismatches = (resultCounts.AMOUNT_MISMATCH ?? 0) + (resultCounts.DATE_MISMATCH ?? 0)
+  const missing = (resultCounts.MISSING_IN_BANK ?? 0) + (resultCounts.MISSING_IN_INTERNAL ?? 0)
+  const reviewRequired = resultCounts.REVIEW_REQUIRED ?? 0
+  const duplicates = resultCounts.DUPLICATE ?? 0
+  const total = matched + mismatches + missing + reviewRequired + duplicates
+  const reconciliationDistribution = [
+    { key: 'matched', label: 'Matched', value: matched, color: '#22836A' },
+    { key: 'mismatches', label: 'Mismatches', value: mismatches, color: '#D08A24' },
+    { key: 'missing', label: 'Missing entries', value: missing, color: '#D35D5B' },
+    { key: 'review', label: 'Review required', value: reviewRequired, color: '#9B651B' },
+    { key: 'duplicates', label: 'Duplicates', value: duplicates, color: '#7B6AC8' },
+  ].map((item) => ({
+    ...item,
+    percent: total ? (item.value / total) * 100 : 0,
+  }))
+  const matchRate = total ? (matched / total) * 100 : 0
 
   return (
     <Card className={cn('min-w-0', className)}>
       <CardHeader className="pb-1">
         <div>
           <CardTitle>Reconciliation Summary</CardTitle>
-          <CardDescription>Current month · {formatNumber(dashboardMetrics.totalTransactions)} transactions.</CardDescription>
+          <CardDescription>{formatNumber(total)} persisted result rows.</CardDescription>
         </div>
       </CardHeader>
 

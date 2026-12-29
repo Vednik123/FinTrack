@@ -50,8 +50,7 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
 
         <footer className="px-5 pb-6 sm:px-8">
           <p className="max-w-[52ch] text-[11.5px] leading-relaxed text-faint-foreground">
-            Prototype build: accounts are stored in this browser with hashed passwords. Connect the Quarkus auth API
-            later to move accounts and sessions server-side.
+            Your account and workspace data are managed by the FinTrack backend.
           </p>
         </footer>
       </div>

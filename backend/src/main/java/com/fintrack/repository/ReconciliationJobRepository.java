@@ -20,7 +20,30 @@ public class ReconciliationJobRepository
         return find("status = ?1 order by createdAt desc", status).list();
     }
 
+    public List<ReconciliationJob> findByOwnerId(UUID ownerId) {
+        return find("owner.id = ?1 order by createdAt desc", ownerId).list();
+    }
+
+    public List<ReconciliationJob> findByStatusAndOwnerId(
+            JobStatus status, UUID ownerId) {
+        return find(
+                "status = ?1 and owner.id = ?2 order by createdAt desc",
+                status,
+                ownerId).list();
+    }
+
+    public ReconciliationJob findByIdAndOwnerId(UUID jobId, UUID ownerId) {
+        return find("id = ?1 and owner.id = ?2", jobId, ownerId).firstResult();
+    }
+
     public ReconciliationJob findByIdForUpdate(UUID jobId) {
         return findById(jobId, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    public ReconciliationJob findByIdForUpdateAndOwner(
+            UUID jobId, UUID ownerId) {
+        return find("id = ?1 and owner.id = ?2", jobId, ownerId)
+                .withLock(LockModeType.PESSIMISTIC_WRITE)
+                .firstResult();
     }
 }

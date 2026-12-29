@@ -8,22 +8,27 @@ import { StatCard } from '@/components/dashboard/StatCard'
 import { ActivityChart } from '@/components/dashboard/ActivityChart'
 import { ReconciliationChart } from '@/components/dashboard/ReconciliationChart'
 import { RecentRunsTable } from '@/components/dashboard/RecentRunsTable'
-import { dashboardMetrics } from '@/data/mockTransactions'
 import { useWorkspace } from '@/hooks/useWorkspace'
-import { cn, formatNumber, sleep } from '@/lib/utils'
+import { cn, formatNumber } from '@/lib/utils'
 
 export default function Dashboard() {
-  const { jobs } = useWorkspace()
+  const { jobs, metrics, refresh } = useWorkspace()
   const [refreshing, setRefreshing] = useState(false)
 
   const processingJobs = jobs.filter((job) => job.status === 'PROCESSING').length
-  const totalJobs = jobs.length
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await sleep(600)
-    setRefreshing(false)
-    toast.success('Dashboard refreshed', { description: 'Transaction activity and reconciliation figures are up to date.' })
+    try {
+      await refresh()
+      toast.success('Dashboard refreshed', { description: 'Workspace data is up to date.' })
+    } catch (error) {
+      toast.error('Dashboard could not refresh', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   return (
@@ -42,13 +47,13 @@ export default function Dashboard() {
       <section aria-label="Key metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Total Transactions"
-          value={formatNumber(dashboardMetrics.totalTransactions)}
+          value={formatNumber(metrics.totalTransactions)}
           icon={ArrowLeftRight}
           supporting={
             <>
               <span className="inline-flex items-center gap-0.5 font-medium text-success">
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                {dashboardMetrics.totalTransactionsChange}%
+                {metrics.totalTransactionsChange.toFixed(1)}%
               </span>
               <span>compared to last month</span>
             </>
@@ -56,33 +61,33 @@ export default function Dashboard() {
         />
         <StatCard
           label="Successfully Matched"
-          value={formatNumber(dashboardMetrics.matchedTransactions)}
+          value={formatNumber(metrics.matchedTransactions)}
           icon={CircleCheck}
           supporting={
             <>
               <ToneDot tone="success" />
               <span>
-                <span className="font-medium text-success">{dashboardMetrics.matchRate}%</span> match rate
+                <span className="font-medium text-success">{metrics.matchRate.toFixed(1)}%</span> match rate
               </span>
             </>
           }
         />
         <StatCard
           label="Discrepancies"
-          value={formatNumber(dashboardMetrics.discrepancies)}
+          value={formatNumber(metrics.discrepancies)}
           icon={TriangleAlert}
           supporting={
             <>
               <ToneDot tone="warning" />
               <span>
-                <span className="font-medium text-warning">{dashboardMetrics.discrepancyRate}%</span> of total transactions
+                <span className="font-medium text-warning">{metrics.discrepancyRate.toFixed(1)}%</span> of total transactions
               </span>
             </>
           }
         />
         <StatCard
           label="Processing Jobs"
-          value={formatNumber(totalJobs)}
+          value={formatNumber(metrics.totalJobs)}
           icon={ListChecks}
           supporting={
             <>

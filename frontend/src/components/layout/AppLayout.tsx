@@ -3,7 +3,9 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { Header } from '@/components/layout/Header'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { CommandSearch } from '@/components/layout/CommandSearch'
+import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { useWorkspace } from '@/hooks/useWorkspace'
 import { cn } from '@/lib/utils'
 
 export function AppLayout() {
@@ -11,6 +13,7 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const { loadError, refresh } = useWorkspace()
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -69,6 +72,19 @@ export function AppLayout() {
 
         <main id="main-content" className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
           <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-5">
+            {loadError && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger">
+                <span>{loadError}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => { void refresh().catch(() => undefined) }}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
             <Outlet />
           </div>
         </main>

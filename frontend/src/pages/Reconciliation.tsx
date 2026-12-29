@@ -22,11 +22,26 @@ export default function Reconciliation() {
   const [selected, setSelected] = useState<ReconciliationResult | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
 
-  const { activeRun, results, summary, runNotFound, latestRun, isRequestedRun } = state
+  const {
+    activeRun,
+    results,
+    summary,
+    runNotFound,
+    latestRun,
+    isRequestedRun,
+    resultsLoading,
+    resultsError,
+    retryResults,
+  } = state
 
   const matchRate =
     activeRun && activeRun.totalRecords > 0 ? (activeRun.matched / activeRun.totalRecords) * 100 : null
-  const runHasNoResults = activeRun !== null && activeRun.status === 'COMPLETED' && results.length === 0
+  const runHasNoResults =
+    activeRun !== null &&
+    activeRun.status === 'COMPLETED' &&
+    !resultsLoading &&
+    !resultsError &&
+    results.length === 0
   const viewingLatest = Boolean(activeRun && latestRun && activeRun.id === latestRun.id)
 
   const handleSelect = (result: ReconciliationResult) => {
@@ -145,9 +160,23 @@ export default function Reconciliation() {
         <div className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/70 px-4 py-3 text-[12.5px] text-neutral-ink">
           <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <p>
-            Line-level comparison records are archived for {activeRun?.id}. Run a new reconciliation below to generate a
-            fresh set of results.
+            No line-level comparison records were returned for {activeRun?.id}.
           </p>
+        </div>
+      )}
+
+      {resultsLoading && (
+        <div className="rounded-xl border border-border bg-muted/70 px-4 py-3 text-[12.5px] text-muted-foreground" role="status">
+          Loading comparison results…
+        </div>
+      )}
+
+      {resultsError && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-danger/15 bg-danger-soft/60 px-4 py-3 text-[12.5px] text-neutral-ink" role="alert">
+          <span>Comparison results could not be loaded: {resultsError}</span>
+          <Button type="button" variant="outline" size="xs" onClick={retryResults}>
+            Retry
+          </Button>
         </div>
       )}
 

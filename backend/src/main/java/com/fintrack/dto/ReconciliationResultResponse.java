@@ -2,6 +2,7 @@
 package com.fintrack.dto;
 
 import com.fintrack.enums.ReconciliationStatus;
+import com.fintrack.enums.DiscrepancyStatus;
 import org.eclipse.microprofile.openapi.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -24,6 +25,8 @@ public class ReconciliationResultResponse {
     private ReconciliationStatus status;
     private BigDecimal differenceAmount;
     private String remarks;
+    private DiscrepancyStatus resolutionStatus;
+    private String resolutionNote;
     private LocalDateTime createdAt;
 
     public ReconciliationResultResponse() {
@@ -83,6 +86,22 @@ public class ReconciliationResultResponse {
 
     public void setRemarks(String remarks) {
         this.remarks = remarks;
+    }
+
+    public DiscrepancyStatus getResolutionStatus() {
+        return resolutionStatus;
+    }
+
+    public void setResolutionStatus(DiscrepancyStatus resolutionStatus) {
+        this.resolutionStatus = resolutionStatus;
+    }
+
+    public String getResolutionNote() {
+        return resolutionNote;
+    }
+
+    public void setResolutionNote(String resolutionNote) {
+        this.resolutionNote = resolutionNote;
     }
 
     public LocalDateTime getCreatedAt() {

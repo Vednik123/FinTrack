@@ -20,6 +20,10 @@ public class UploadedFileResponse {
     private FileStatus fileStatus;
     private Long fileSize;
     private LocalDateTime uploadedAt;
+    private UUID jobId;
+    private String jobName;
+    private Integer validRecordCount;
+    private Integer importedRecordCount;
 
     public UploadedFileResponse() {
     }
@@ -70,5 +74,37 @@ public class UploadedFileResponse {
 
     public void setUploadedAt(LocalDateTime uploadedAt) {
         this.uploadedAt = uploadedAt;
+    }
+
+    public UUID getJobId() {
+        return jobId;
+    }
+
+    public void setJobId(UUID jobId) {
+        this.jobId = jobId;
+    }
+
+    public String getJobName() {
+        return jobName;
+    }
+
+    public void setJobName(String jobName) {
+        this.jobName = jobName;
+    }
+
+    public Integer getValidRecordCount() {
+        return validRecordCount;
+    }
+
+    public void setValidRecordCount(Integer validRecordCount) {
+        this.validRecordCount = validRecordCount;
+    }
+
+    public Integer getImportedRecordCount() {
+        return importedRecordCount;
+    }
+
+    public void setImportedRecordCount(Integer importedRecordCount) {
+        this.importedRecordCount = importedRecordCount;
     }
 }

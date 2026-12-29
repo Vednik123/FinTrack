@@ -2,6 +2,7 @@
 package com.fintrack.entity;
 
 import com.fintrack.enums.ReconciliationStatus;
+import com.fintrack.enums.DiscrepancyStatus;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
@@ -50,6 +51,13 @@ public class ReconciliationResult {
     @Column(name = "remarks", length = 1000)
     private String remarks;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "resolution_status", length = 24)
+    private DiscrepancyStatus resolutionStatus;
+
+    @Column(name = "resolution_note", length = 2000)
+    private String resolutionNote;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -59,6 +67,9 @@ public class ReconciliationResult {
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
+        if (status != ReconciliationStatus.MATCHED && resolutionStatus == null) {
+            resolutionStatus = DiscrepancyStatus.OPEN;
+        }
     }
 
     // Getters and Setters
@@ -113,6 +124,22 @@ public class ReconciliationResult {
 
     public void setRemarks(String remarks) {
         this.remarks = remarks;
+    }
+
+    public DiscrepancyStatus getResolutionStatus() {
+        return resolutionStatus;
+    }
+
+    public void setResolutionStatus(DiscrepancyStatus resolutionStatus) {
+        this.resolutionStatus = resolutionStatus;
+    }
+
+    public String getResolutionNote() {
+        return resolutionNote;
+    }
+
+    public void setResolutionNote(String resolutionNote) {
+        this.resolutionNote = resolutionNote;
     }
 
     public LocalDateTime getCreatedAt() {

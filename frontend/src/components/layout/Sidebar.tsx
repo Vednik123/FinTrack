@@ -85,10 +85,17 @@ export function Sidebar({ collapsed = false, onNavigate }: SidebarProps) {
     onNavigate?.()
   }
 
-  const handleSignOut = () => {
-    signOut()
-    handleNavigate('/login')
-    toast('Signed out', { description: 'Sign in again whenever you need the workspace.' })
+  const handleSignOut = async () => {
+    try {
+      await signOut()
+      toast('Signed out', { description: 'Sign in again whenever you need the workspace.' })
+    } catch (error) {
+      toast.error('Could not revoke the server session', {
+        description: error instanceof Error ? error.message : 'The local session was cleared.',
+      })
+    } finally {
+      handleNavigate('/login')
+    }
   }
 
   return (

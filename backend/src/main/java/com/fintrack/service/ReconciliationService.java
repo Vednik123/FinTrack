@@ -1,6 +1,7 @@
 
 package com.fintrack.service;
 
+import com.fintrack.dto.SettingsRequest;
 import com.fintrack.dto.ReconciliationStatisticsResponse;
 import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.entity.ReconciliationResult;
@@ -55,14 +56,18 @@ public class ReconciliationService {
     /**
      * Validates readiness, commits PROCESSING, and runs the reconciliation workflow.
      */
-    public ReconciliationJob startJob(UUID jobId) {
-        jobService.beginReconciliation(jobId);
+    public ReconciliationJob startJob(
+            UUID jobId,
+            UUID ownerId,
+            SettingsRequest.Reconciliation options) {
+        executionService.validateOptions(options);
+        jobService.beginReconciliation(jobId, ownerId);
         try {
-            return executionService.execute(jobId);
+            return executionService.execute(jobId, ownerId, options);
         } catch (RuntimeException exception) {
             LOG.errorf(exception, "Reconciliation failed for job %s", jobId);
             try {
-                jobService.markReconciliationFailed(jobId);
+                jobService.markReconciliationFailed(jobId, ownerId);
             } catch (RuntimeException failureUpdateException) {
                 exception.addSuppressed(failureUpdateException);
                 LOG.errorf(
@@ -80,11 +85,12 @@ public class ReconciliationService {
     @Transactional
     public ReconciliationJob completeJob(
             UUID jobId,
+            UUID ownerId,
             Integer totalTransactions,
             Integer matchedTransactions,
             Integer discrepancyCount) {
 
-        ReconciliationJob job = getJobForUpdateOrThrow(jobId);
+        ReconciliationJob job = getJobForUpdateOrThrow(jobId, ownerId);
 
         if (job.getStatus() != JobStatus.PROCESSING) {
             throw new ConflictException(
@@ -113,9 +119,10 @@ public class ReconciliationService {
      * Marks a reconciliation job as failed.
      */
     @Transactional
-    public ReconciliationJob failJob(UUID jobId, String errorMessage) {
+    public ReconciliationJob failJob(
+            UUID jobId, UUID ownerId, String errorMessage) {
 
-        ReconciliationJob job = getJobForUpdateOrThrow(jobId);
+        ReconciliationJob job = getJobForUpdateOrThrow(jobId, ownerId);
 
         if (job.getStatus() != JobStatus.PROCESSING) {
             throw new ConflictException(
@@ -129,42 +136,27 @@ public class ReconciliationService {
         return job;
     }
 
-    /**
-     * Retrieves all results belonging to a reconciliation job.
-     */
-    public List<ReconciliationResult> getResultsByJobId(UUID jobId) {
-        return getResultsByJobId(
-                jobId, null, new Pagination(0, 0, false));
-    }
-
     public List<ReconciliationResult> getResultsByJobId(
             UUID jobId,
+            UUID ownerId,
             ReconciliationStatus status,
             Pagination pagination) {
-        getJobOrThrow(jobId);
+        getJobOrThrow(jobId, ownerId);
         return resultRepository.findByJobId(jobId, status, pagination);
     }
 
-    /**
-     * Retrieves results belonging to a job with a specific status.
-     */
-    public List<ReconciliationResult> getResultsByJobIdAndStatus(
-            UUID jobId, ReconciliationStatus status) {
-        return getResultsByJobId(
-                jobId, status, new Pagination(0, 0, false));
-    }
-
     public long countResultsByJobId(
-            UUID jobId, ReconciliationStatus status) {
-        getJobOrThrow(jobId);
+            UUID jobId, ReconciliationStatus status, UUID ownerId) {
+        getJobOrThrow(jobId, ownerId);
         return resultRepository.countByJobId(jobId, status);
     }
 
     /**
      * Returns source-transaction totals and persisted result counts by status.
      */
-    public ReconciliationStatisticsResponse getStatistics(UUID jobId) {
-        ReconciliationJob job = getJobOrThrow(jobId);
+    public ReconciliationStatisticsResponse getStatistics(
+            UUID jobId, UUID ownerId) {
+        ReconciliationJob job = getJobOrThrow(jobId, ownerId);
         return new ReconciliationStatisticsResponse(
                 job.getId(),
                 job.getStatus(),
@@ -181,15 +173,16 @@ public class ReconciliationService {
     /**
      * Retrieves a job or throws an exception if it does not exist.
      */
-    private ReconciliationJob getJobOrThrow(UUID jobId) {
-        return jobRepository.findByIdOptional(jobId)
+    private ReconciliationJob getJobOrThrow(UUID jobId, UUID ownerId) {
+        return jobService.getJobById(jobId, ownerId)
                 .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Reconciliation job not found"));
+                        new ResourceNotFoundException("Reconciliation job not found"));
     }
 
-    private ReconciliationJob getJobForUpdateOrThrow(UUID jobId) {
-        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+    private ReconciliationJob getJobForUpdateOrThrow(
+            UUID jobId, UUID ownerId) {
+        ReconciliationJob job =
+                jobRepository.findByIdForUpdateAndOwner(jobId, ownerId);
         if (job == null) {
             throw new ResourceNotFoundException("Reconciliation job not found");
         }

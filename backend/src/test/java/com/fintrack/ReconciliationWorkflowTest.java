@@ -6,9 +6,13 @@ import com.fintrack.service.UploadedFileService;
 
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.common.QuarkusTestResource;
+import io.restassured.RestAssured;
+import io.restassured.builder.RequestSpecBuilder;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import javax.sql.DataSource;
@@ -37,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Exercises the persisted upload, validation, import, and reconciliation API flow.
  */
 @QuarkusTest
+@QuarkusTestResource(JwtTestResource.class)
 class ReconciliationWorkflowTest {
 
     @Inject
@@ -49,12 +54,33 @@ class ReconciliationWorkflowTest {
     UploadedFileService fileService;
 
     private final Set<UUID> createdJobs = new HashSet<>();
+    private UUID ownerId;
+
+    @BeforeEach
+    void authenticateTestAccount() {
+        RestAssured.requestSpecification = null;
+        Response response = given()
+                .contentType("application/json")
+                .body(Map.of(
+                        "name", "Workflow User",
+                        "email", "workflow-" + UUID.randomUUID() + "@example.test",
+                        "password", "FinTrackTest2026"))
+                .when()
+                .post("/api/auth/register");
+        assertEquals(201, response.statusCode());
+        String token = response.jsonPath().getString("accessToken");
+        ownerId = UUID.fromString(response.jsonPath().getString("user.id"));
+        RestAssured.requestSpecification = new RequestSpecBuilder()
+                .addHeader("Authorization", "Bearer " + token)
+                .build();
+    }
 
     @Test
     void importsValidFilesAndPersistsReconciliationResults() throws IOException {
         UUID jobId = createJob("workflow-" + UUID.randomUUID());
 
         given()
+                .contentType("application/json")
                 .when()
                 .post("/api/reconciliation/{jobId}/start", jobId)
                 .then()
@@ -151,13 +177,14 @@ class ReconciliationWorkflowTest {
                 .statusCode(400);
 
         Response reconciliation = given()
+                .contentType("application/json")
                 .when()
                 .post("/api/reconciliation/{jobId}/start", jobId);
         assertEquals(200, reconciliation.statusCode());
         assertEquals("COMPLETED", reconciliation.jsonPath().getString("status"));
         assertEquals(6, reconciliation.jsonPath().getInt("totalTransactions"));
-        assertEquals(2, reconciliation.jsonPath().getInt("matchedTransactions"));
-        assertEquals(4, reconciliation.jsonPath().getInt("discrepancyCount"));
+        assertEquals(4, reconciliation.jsonPath().getInt("matchedTransactions"));
+        assertEquals(2, reconciliation.jsonPath().getInt("discrepancyCount"));
 
         given()
                 .when()
@@ -186,7 +213,7 @@ class ReconciliationWorkflowTest {
                 .get("/api/reconciliation/{jobId}/results?status=MATCHED", jobId)
                 .then()
                 .statusCode(200)
-                .body("size()", is(1))
+                .body("size()", is(2))
                 .body("[0].status", is("MATCHED"));
 
         given()
@@ -201,11 +228,12 @@ class ReconciliationWorkflowTest {
                 .then()
                 .statusCode(200)
                 .body("totalTransactions", is(6))
-                .body("matchedTransactions", is(2))
-                .body("discrepancyCount", is(4))
-                .body("resultCounts.MATCHED", is(1));
+                .body("matchedTransactions", is(4))
+                .body("discrepancyCount", is(2))
+                .body("resultCounts.MATCHED", is(2));
 
         given()
+                .contentType("application/json")
                 .when()
                 .post("/api/reconciliation/{jobId}/start", jobId)
                 .then()
@@ -234,6 +262,124 @@ class ReconciliationWorkflowTest {
     }
 
     @Test
+    void matchesDifferentReferencesAndPersistsMismatchAndDuplicateStatuses() {
+        UUID jobId = createJob("business-fields-" + UUID.randomUUID());
+        String header = "transactionReference,accountNumber,amount,currency,"
+                + "transactionDate,description\n";
+        byte[] bankCsv = (header
+                + "BANK-001,ACC-001,100.00,USD,2026-10-01,exact match\n"
+                + "BANK-002,ACC-002,20.00,USD,2026-10-02,amount mismatch\n"
+                + "BANK-003,ACC-003,30.00,USD,2026-10-03,date mismatch\n"
+                + "BANK-004,ACC-004,40.00,USD,2026-10-04,bank only\n"
+                + "BANK-DUP-1,ACC-006,60.00,USD,2026-10-06,duplicate one\n"
+                + "BANK-DUP-2,ACC-006,60.00,USD,2026-10-06,duplicate two\n"
+                + "BANK-007,ACC-007,70.00,USD,2026-10-07,both fields differ\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] internalCsv = (header
+                + "TXN-001,ACC-001,100.0000,USD,2026-10-01,exact match\n"
+                + "TXN-002,ACC-002,22.00,USD,2026-10-02,amount mismatch\n"
+                + "TXN-003,ACC-003,30.00,USD,2026-10-05,date mismatch\n"
+                + "TXN-005,ACC-005,50.00,USD,2026-10-05,internal only\n"
+                + "TXN-DUP,ACC-006,60.00,USD,2026-10-06,duplicate\n"
+                + "TXN-007,ACC-007,71.00,USD,2026-10-09,both fields differ\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        UUID bankFileId = uploadCsv(jobId, "bank-fields.csv", bankCsv, "BANK");
+        UUID internalFileId =
+                uploadCsv(jobId, "internal-fields.csv", internalCsv, "INTERNAL");
+        given().post("/api/files/{fileId}/validate", bankFileId).then().statusCode(200);
+        given().post("/api/files/{fileId}/validate", internalFileId)
+                .then().statusCode(200);
+
+        given()
+                .contentType("application/json")
+                .body(Map.of(
+                        "criteria", Map.of(
+                                "accountId", true,
+                                "amount", true,
+                                "currency", true,
+                                "date", true),
+                        "dateToleranceDays", 0,
+                        "amountTolerance", 0))
+                .when()
+                .post("/api/reconciliation/{jobId}/start", jobId)
+                .then()
+                .statusCode(200)
+                .body("totalTransactions", is(13))
+                .body("matchedTransactions", is(2))
+                .body("discrepancyCount", is(11));
+
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(9));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=MATCHED", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(1))
+                .body("[0].bankTransaction.transactionReference", is("BANK-001"))
+                .body("[0].internalTransaction.transactionReference", is("TXN-001"));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=AMOUNT_MISMATCH", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(1))
+                .body("[0].bankTransaction.transactionReference", is("BANK-002"))
+                .body("[0].internalTransaction.transactionReference", is("TXN-002"));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=DATE_MISMATCH", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(1));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=MISSING_IN_INTERNAL", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(1));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=MISSING_IN_BANK", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(1));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=DUPLICATE", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(3));
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/results?status=REVIEW_REQUIRED", jobId)
+                .then()
+                .statusCode(200)
+                .body("size()", is(1));
+
+        given()
+                .when()
+                .get("/api/reconciliation/{jobId}/statistics", jobId)
+                .then()
+                .statusCode(200)
+                .body("totalTransactions", is(13))
+                .body("matchedTransactions", is(2))
+                .body("discrepancyCount", is(11))
+                .body("resultCounts.MATCHED", is(1))
+                .body("resultCounts.AMOUNT_MISMATCH", is(1))
+                .body("resultCounts.DATE_MISMATCH", is(1))
+                .body("resultCounts.MISSING_IN_INTERNAL", is(1))
+                .body("resultCounts.MISSING_IN_BANK", is(1))
+                .body("resultCounts.DUPLICATE", is(3))
+                .body("resultCounts.REVIEW_REQUIRED", is(1));
+    }
+
+    @Test
     void clientFilenameCannotChooseTheStoragePath() throws IOException {
         UUID jobId = createJob("path-" + UUID.randomUUID());
         Response response = given()
@@ -249,7 +395,7 @@ class ReconciliationWorkflowTest {
         assertEquals(201, response.statusCode());
         assertFalse(response.asString().contains("storageKey"));
         UUID fileId = UUID.fromString(response.jsonPath().getString("id"));
-        UploadedFile file = fileService.getFileById(fileId).orElseThrow();
+        UploadedFile file = fileService.getFileById(fileId, ownerId).orElseThrow();
         assertTrue(file.getStorageKey().matches(
                 "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.csv"));
 
@@ -338,6 +484,7 @@ class ReconciliationWorkflowTest {
                 .body("size()", is(0));
 
         given()
+                .contentType("application/json")
                 .when()
                 .post("/api/reconciliation/{jobId}/start", jobId)
                 .then()
@@ -412,6 +559,7 @@ class ReconciliationWorkflowTest {
                     QuarkusTransaction.requiringNew().run(() -> {
                         var file = fileService.uploadFile(
                                 jobId,
+                                ownerId,
                                 temporaryCsv,
                                 "rollback.csv",
                                 "BANK",
@@ -431,6 +579,33 @@ class ReconciliationWorkflowTest {
     }
 
     @Test
+    void invalidMatchingOptionsDoNotTransitionAQueuedJob() {
+        UUID jobId = createJob("invalid-options-" + UUID.randomUUID());
+
+        given()
+                .contentType("application/json")
+                .body(Map.of(
+                        "criteria", Map.of(
+                                "accountId", false,
+                                "amount", false,
+                                "currency", false,
+                                "date", false),
+                        "dateToleranceDays", 0,
+                        "amountTolerance", 0))
+                .when()
+                .post("/api/reconciliation/{jobId}/start", jobId)
+                .then()
+                .statusCode(400);
+
+        given()
+                .when()
+                .get("/api/jobs/{jobId}", jobId)
+                .then()
+                .statusCode(200)
+                .body("status", is("QUEUED"));
+    }
+
+    @Test
     void reconciliationExecutionFailureDoesNotLeaveJobProcessing() throws IOException, SQLException {
         UUID jobId = createJob("failed-" + UUID.randomUUID());
         UUID bankFileId = uploadCsv(jobId, "bank.csv", sample("bank.csv"), "BANK");
@@ -441,6 +616,7 @@ class ReconciliationWorkflowTest {
         addExistingResult(jobId);
 
         given()
+                .contentType("application/json")
                 .when()
                 .post("/api/reconciliation/{jobId}/start", jobId)
                 .then()
@@ -542,8 +718,20 @@ class ReconciliationWorkflowTest {
                         "delete from reconciliation_jobs where id = ?",
                         jobId);
             }
+            if (ownerId != null) {
+                executeDelete(
+                        connection,
+                        "delete from user_preferences where user_id = ?",
+                        ownerId);
+                executeDelete(
+                        connection,
+                        "delete from app_users where id = ?",
+                        ownerId);
+            }
         } finally {
             createdJobs.clear();
+            ownerId = null;
+            RestAssured.requestSpecification = null;
         }
     }
 

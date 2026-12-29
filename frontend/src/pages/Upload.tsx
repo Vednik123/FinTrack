@@ -1,16 +1,18 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Play, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { CsvRequirements } from '@/components/upload/CsvRequirements'
 import { FileDropzone } from '@/components/upload/FileDropzone'
 import { ProcessingProgress } from '@/components/upload/ProcessingProgress'
 import { UploadHistory } from '@/components/upload/UploadHistory'
 import type { SelectedUploadFile } from '@/components/upload/types'
-import { MAX_FILE_SIZE } from '@/data/mockUploads'
+import { MAX_FILE_SIZE } from '@/lib/uploadSamples'
 import { useWorkspace } from '@/hooks/useWorkspace'
 import { parseCsv } from '@/lib/csv'
 import { BANK_COLUMNS, INTERNAL_COLUMNS, findMissingColumns, parseRecords } from '@/lib/reconcile'
@@ -19,16 +21,21 @@ import { formatFileSize, formatNumber } from '@/lib/utils'
 
 const EMPTY_FILE: Omit<SelectedUploadFile, 'fileName' | 'size' | 'error'> = {
   uploadId: null,
+  file: null,
   recordCount: 0,
   skipped: 0,
 }
 
 export default function Upload() {
   const navigate = useNavigate()
-  const { stageFile, removeFile, startReconciliation, settings } = useWorkspace()
+  const { createJob, stageFile, startReconciliation, settings } = useWorkspace()
   const [bankFile, setBankFile] = useState<SelectedUploadFile | null>(null)
   const [internalFile, setInternalFile] = useState<SelectedUploadFile | null>(null)
+  const [jobName, setJobName] = useState(
+    () => `Reconciliation - ${new Date().toISOString().slice(0, 10)}`,
+  )
   const [processing, setProcessing] = useState({ open: false, percent: 0 })
+  const activeJobId = useRef<string | null>(null)
 
   const setFileForSource = (source: TransactionSource, file: SelectedUploadFile | null) => {
     if (source === 'BANK') setBankFile(file)
@@ -37,8 +44,13 @@ export default function Upload() {
 
   const handleSelectFile = async (file: File, source: TransactionSource) => {
     const previous = source === 'BANK' ? bankFile : internalFile
+    if (previous?.uploadId) {
+      toast.warning('This file is already uploaded', {
+        description: 'Start a new upload workflow to replace a persisted file.',
+      })
+      return
+    }
     const reject = (error: string) => {
-      if (previous?.uploadId) removeFile(previous.uploadId)
       setFileForSource(source, { ...EMPTY_FILE, fileName: file.name, size: file.size, error })
     }
 
@@ -67,66 +79,85 @@ export default function Upload() {
     const requiredColumns = source === 'BANK' ? BANK_COLUMNS : INTERNAL_COLUMNS
     const missing = findMissingColumns(parsed.headers, requiredColumns)
     if (missing.length > 0) {
-      reject(
-        `Missing required column${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Download the sample CSV to check the expected header.`,
-      )
+      reject(`Missing required column${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}.`)
       return
     }
 
-    const { records, skipped } = parseRecords(parsed.rows, source === 'BANK' ? 'transaction_id' : 'reference_id')
+    const { records, skipped } = parseRecords(parsed.rows, 'transactionReference')
     if (records.length === 0) {
-      reject('No valid records were found. Check that amount is numeric and transaction_date is a valid date.')
+      reject('No valid records were found. Check that amount is numeric and transactionDate is a valid date.')
       return
     }
 
-    if (previous?.uploadId) removeFile(previous.uploadId)
-    const upload = stageFile({ name: file.name, size: file.size, content }, source)
     setFileForSource(source, {
       fileName: file.name,
       size: file.size,
-      uploadId: upload.id,
+      file,
+      uploadId: null,
       recordCount: records.length,
       skipped,
       error: null,
-    })
-    toast.success(source === 'BANK' ? 'Bank statement ready' : 'Internal records ready', {
-      description: `${file.name} · ${formatNumber(records.length)} valid records`,
     })
   }
 
   const handleRemoveFile = (source: TransactionSource) => {
     const current = source === 'BANK' ? bankFile : internalFile
-    if (current?.uploadId) removeFile(current.uploadId)
+    if (current?.uploadId) {
+      setBankFile(null)
+      setInternalFile(null)
+      activeJobId.current = null
+      toast.info('Uploaded files are retained', {
+        description: 'The backend keeps persisted uploads. Select a fresh pair to create another job.',
+      })
+      return
+    }
     setFileForSource(source, null)
   }
 
-  const bankReady = Boolean(bankFile?.uploadId)
-  const internalReady = Boolean(internalFile?.uploadId)
+  const bankReady = Boolean(bankFile?.file)
+  const internalReady = Boolean(internalFile?.file)
   const canStart = bankReady && internalReady && !processing.open
   const totalRecords = (bankFile?.recordCount ?? 0) + (internalFile?.recordCount ?? 0)
 
   const handleStart = async () => {
-    if (!bankFile?.uploadId || !internalFile?.uploadId) return
+    if (!bankFile?.file || !internalFile?.file || !jobName.trim()) return
     setProcessing({ open: true, percent: 0 })
     try {
+      const job = activeJobId.current
+        ? { id: activeJobId.current }
+        : await createJob(jobName.trim())
+      activeJobId.current = job.id
+
+      const bankUpload = bankFile.uploadId
+        ? { id: bankFile.uploadId }
+        : await stageFile(bankFile.file, 'BANK', job.id)
+      setBankFile((previous) => previous ? { ...previous, uploadId: bankUpload.id } : previous)
+
+      const internalUpload = internalFile.uploadId
+        ? { id: internalFile.uploadId }
+        : await stageFile(internalFile.file, 'INTERNAL', job.id)
+      setInternalFile((previous) =>
+        previous ? { ...previous, uploadId: internalUpload.id } : previous,
+      )
+
       const result = await startReconciliation({
-        bankUploadId: bankFile.uploadId,
-        internalUploadId: internalFile.uploadId,
-        options: {
-          criteria: settings.reconciliation.criteria,
-          dateToleranceDays: settings.reconciliation.dateToleranceDays,
-          amountTolerance: settings.reconciliation.amountTolerance,
-        },
+        jobId: job.id,
+        bankUploadId: bankUpload.id,
+        internalUploadId: internalUpload.id,
+        options: settings.reconciliation,
         onProgress: (percent) => setProcessing({ open: true, percent }),
       })
       toast.success('Reconciliation complete', {
         description: `${result.run.id} · ${formatNumber(result.summary.matched)} matched of ${formatNumber(result.results.length)} comparisons.`,
       })
+      activeJobId.current = null
+      setBankFile(null)
+      setInternalFile(null)
       navigate(`/reconciliation?run=${result.run.id}`)
     } catch (error) {
       setProcessing({ open: false, percent: 0 })
       toast.error('Reconciliation could not start', {
-        description: error instanceof Error ? error.message : 'An unexpected error occurred while reading the files.',
+        description: error instanceof Error ? error.message : 'The backend could not process these files.',
       })
     }
   }
@@ -135,8 +166,21 @@ export default function Upload() {
     <>
       <PageHeader
         title="Upload Transactions"
-        description="Import bank and internal transaction files for reconciliation."
+        description="Upload bank and internal transaction CSV files for a reconciliation job."
       />
+
+      <div className="max-w-xl">
+        <Label htmlFor="upload-job-name" className="mb-1.5">
+          Reconciliation job name
+        </Label>
+        <Input
+          id="upload-job-name"
+          value={jobName}
+          onChange={(event) => setJobName(event.target.value)}
+          maxLength={60}
+          disabled={processing.open}
+        />
+      </div>
 
       <section aria-label="File uploads" className="grid gap-5 lg:grid-cols-2">
         <FileDropzone
@@ -162,17 +206,22 @@ export default function Upload() {
             <div className="min-w-0 text-[12.5px] leading-relaxed text-muted-foreground">
               <p className="font-medium text-foreground">
                 {canStart
-                  ? 'Both files are ready for comparison'
+                  ? 'Both files are ready to upload and validate'
                   : 'Select a bank statement and an internal ledger to continue'}
               </p>
               <p>
                 {bankReady && internalReady
-                  ? `${formatNumber(totalRecords)} records will be compared using Account ID, Amount, Currency and Transaction Date (±${settings.reconciliation.dateToleranceDays} days).`
-                  : 'Files are parsed in your browser; the CSV format requirements are listed below.'}
+                  ? `${formatNumber(totalRecords)} candidate records · date tolerance ±${settings.reconciliation.dateToleranceDays} days.`
+                  : 'Files are sent to the FinTrack backend when you start the job.'}
               </p>
             </div>
           </div>
-          <Button type="button" size="lg" onClick={handleStart} disabled={!canStart}>
+          <Button
+            type="button"
+            size="lg"
+            onClick={handleStart}
+            disabled={!canStart || !jobName.trim()}
+          >
             <Play className="size-3.5" aria-hidden="true" />
             Start Reconciliation
           </Button>
@@ -180,9 +229,7 @@ export default function Upload() {
       </Card>
 
       <CsvRequirements />
-
       <UploadHistory />
-
       <ProcessingProgress
         open={processing.open}
         percent={processing.percent}

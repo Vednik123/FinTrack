@@ -22,10 +22,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { mockNotifications } from '@/data/mockNotifications'
 import { useAuth } from '@/hooks/useAuth'
 import { useWorkspace } from '@/hooks/useWorkspace'
-import { cn, initialsOf } from '@/lib/utils'
+import { cn, formatDateTime, initialsOf } from '@/lib/utils'
 
 interface PageMeta {
   section: string
@@ -54,25 +53,70 @@ export function Header({ sidebarCollapsed, onToggleSidebar, onOpenMobileNav, onO
   const location = useLocation()
   const navigate = useNavigate()
   const { signOut } = useAuth()
-  const { settings } = useWorkspace()
-  const [notifications, setNotifications] = useState(mockNotifications)
+  const { settings, jobs, discrepancies } = useWorkspace()
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>([])
 
   const meta = PAGE_META[location.pathname] ?? { section: 'Workspace', title: 'FinTrack' }
   const profile = settings.profile
+  const notifications = useMemo(() => {
+    const events = [
+      ...jobs
+        .filter((job) => job.status === 'FAILED' && settings.notifications.processingFailures)
+        .map((job) => ({
+          id: `job-${job.id}`,
+          title: 'Processing job failed',
+          detail: `${job.id} · ${job.errorDetails ?? job.sourceFile}`,
+          date: job.completedAt ?? job.startedAt,
+        })),
+      ...jobs
+        .filter((job) => job.status === 'COMPLETED' && settings.notifications.reconciliationCompleted)
+        .map((job) => ({
+          id: `job-${job.id}`,
+          title: 'Reconciliation completed',
+          detail: `${job.id} · ${job.recordsProcessed} records processed`,
+          date: job.completedAt ?? job.startedAt,
+        })),
+      ...discrepancies
+        .filter((item) => item.status !== 'RESOLVED')
+        .map((item) => ({
+          id: `discrepancy-${item.id}`,
+          title: 'Discrepancy needs review',
+          detail: `${item.id} · ${item.accountId} · ${item.type.replace(/_/g, ' ').toLowerCase()}`,
+          date: item.createdDate,
+        })),
+    ]
+    return events
+      .sort((left, right) => right.date.localeCompare(left.date))
+      .slice(0, 8)
+      .map((event) => ({
+        ...event,
+        time: formatDateTime(event.date),
+        unread: !readNotificationIds.includes(event.id),
+      }))
+  }, [jobs, discrepancies, settings.notifications, readNotificationIds])
   const unreadCount = useMemo(() => notifications.filter((item) => item.unread).length, [notifications])
 
   const markAllRead = () => {
-    setNotifications((previous) => previous.map((item) => ({ ...item, unread: false })))
+    setReadNotificationIds((previous) => [
+      ...new Set([...previous, ...notifications.map((item) => item.id)]),
+    ])
   }
 
   const markRead = (id: string) => {
-    setNotifications((previous) => previous.map((item) => (item.id === id ? { ...item, unread: false } : item)))
+    setReadNotificationIds((previous) => previous.includes(id) ? previous : [...previous, id])
   }
 
-  const handleSignOut = () => {
-    signOut()
-    navigate('/login', { replace: true })
-    toast('Signed out', { description: 'Sign in again whenever you need the workspace.' })
+  const handleSignOut = async () => {
+    try {
+      await signOut()
+      toast('Signed out', { description: 'Sign in again whenever you need the workspace.' })
+    } catch (error) {
+      toast.error('Could not revoke the server session', {
+        description: error instanceof Error ? error.message : 'The local session was cleared.',
+      })
+    } finally {
+      navigate('/login', { replace: true })
+    }
   }
 
   return (
@@ -161,7 +205,11 @@ export function Header({ sidebarCollapsed, onToggleSidebar, onOpenMobileNav, onO
               </button>
             </div>
             <ul className="max-h-[320px] overflow-y-auto py-1">
-              {notifications.map((notification) => (
+              {notifications.length === 0 ? (
+                <li className="px-3.5 py-8 text-center text-[12.5px] text-muted-foreground">
+                  No recent workspace events.
+                </li>
+              ) : notifications.map((notification) => (
                 <li key={notification.id}>
                   <button
                     type="button"

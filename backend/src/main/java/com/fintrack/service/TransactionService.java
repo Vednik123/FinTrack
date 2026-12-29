@@ -2,10 +2,13 @@
 package com.fintrack.service;
 
 import com.fintrack.dto.ParsedCsvTransaction;
+import com.fintrack.dto.TransactionPageResponse;
+import com.fintrack.dto.WorkspaceTransactionResponse;
 import com.fintrack.entity.Transaction;
 import com.fintrack.entity.UploadedFile;
 import com.fintrack.enums.FileStatus;
 import com.fintrack.enums.JobStatus;
+import com.fintrack.enums.ReconciliationStatus;
 import com.fintrack.enums.TransactionType;
 import com.fintrack.exception.BadRequestException;
 import com.fintrack.exception.ConflictException;
@@ -22,6 +25,8 @@ import jakarta.transaction.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -37,15 +42,18 @@ public class TransactionService {
     private final TransactionRepository transactionRepository;
     private final UploadedFileRepository fileRepository;
     private final ReconciliationJobRepository jobRepository;
+    private final com.fintrack.repository.ReconciliationResultRepository resultRepository;
 
     @Inject
     public TransactionService(
             TransactionRepository transactionRepository,
             UploadedFileRepository fileRepository,
-            ReconciliationJobRepository jobRepository) {
+            ReconciliationJobRepository jobRepository,
+            com.fintrack.repository.ReconciliationResultRepository resultRepository) {
         this.transactionRepository = transactionRepository;
         this.fileRepository = fileRepository;
         this.jobRepository = jobRepository;
+        this.resultRepository = resultRepository;
     }
 
     /**
@@ -54,6 +62,7 @@ public class TransactionService {
     @Transactional
     public Transaction createTransaction(
             UUID uploadedFileId,
+            UUID ownerId,
             String transactionReference,
             String accountNumber,
             BigDecimal amount,
@@ -93,7 +102,8 @@ public class TransactionService {
             throw new BadRequestException("Transaction type is required");
         }
 
-        UploadedFile uploadedFile = fileRepository.findByIdForUpdate(uploadedFileId);
+        UploadedFile uploadedFile =
+                fileRepository.findByIdForUpdateAndOwner(uploadedFileId, ownerId);
         if (uploadedFile == null) {
             throw new ResourceNotFoundException("Uploaded file not found");
         }
@@ -105,8 +115,8 @@ public class TransactionService {
             throw new ConflictException(
                     "CSV transactions must be created through file validation and import");
         }
-        var job = jobRepository.findByIdForUpdate(
-                uploadedFile.getReconciliationJob().getId());
+        var job = jobRepository.findByIdForUpdateAndOwner(
+                uploadedFile.getReconciliationJob().getId(), ownerId);
         if (job == null) {
             throw new ResourceNotFoundException("Reconciliation job not found");
         }
@@ -167,22 +177,25 @@ public class TransactionService {
     /**
      * Retrieves a transaction using its UUID.
      */
-    public Optional<Transaction> getTransactionById(UUID transactionId) {
-        return transactionRepository.findByIdOptional(transactionId);
+    public Optional<Transaction> getTransactionById(
+            UUID transactionId, UUID ownerId) {
+        return transactionRepository.findByIdAndOwnerId(transactionId, ownerId);
     }
 
     /**
      * Retrieves all transactions belonging to an uploaded file.
      */
-    public List<Transaction> getTransactionsByFileId(UUID fileId) {
-        return getTransactionsByFileId(fileId, null, new Pagination(0, 0, false));
+    public List<Transaction> getTransactionsByFileId(UUID fileId, UUID ownerId) {
+        return getTransactionsByFileId(
+                fileId, ownerId, null, new Pagination(0, 0, false));
     }
 
     public List<Transaction> getTransactionsByFileId(
             UUID fileId,
+            UUID ownerId,
             TransactionType transactionType,
             Pagination pagination) {
-        ensureFileExists(fileId);
+        ensureFileExists(fileId, ownerId);
         if (transactionType == null) {
             return transactionRepository.findByUploadedFileId(fileId, pagination);
         }
@@ -194,22 +207,80 @@ public class TransactionService {
      * Retrieves transactions belonging to a file and source type.
      */
     public List<Transaction> getTransactionsByFileIdAndType(
-            UUID fileId, TransactionType transactionType) {
+            UUID fileId, TransactionType transactionType, UUID ownerId) {
         return getTransactionsByFileId(
-                fileId, transactionType, new Pagination(0, 0, false));
+                fileId, ownerId, transactionType, new Pagination(0, 0, false));
     }
 
     public long countTransactionsByFileId(
-            UUID fileId, TransactionType transactionType) {
-        ensureFileExists(fileId);
+            UUID fileId, TransactionType transactionType, UUID ownerId) {
+        ensureFileExists(fileId, ownerId);
         return transactionType == null
                 ? transactionRepository.countByUploadedFileId(fileId)
                 : transactionRepository.countByUploadedFileIdAndType(
                         fileId, transactionType);
     }
 
-    private void ensureFileExists(UUID fileId) {
-        if (fileRepository.findByIdOptional(fileId).isEmpty()) {
+    public TransactionPageResponse getWorkspaceTransactions(
+            UUID ownerId,
+            String search,
+            TransactionType source,
+            String status,
+            LocalDate from,
+            LocalDate to,
+            String sort,
+            boolean descending,
+            Pagination pagination) {
+        List<Transaction> transactions = transactionRepository.findWorkspacePage(
+                ownerId,
+                search,
+                source,
+                status,
+                from,
+                to,
+                sort,
+                descending,
+                pagination.offset(),
+                pagination.limit());
+        long total = transactionRepository.countWorkspace(
+                ownerId, search, source, status, from, to);
+
+        Map<UUID, Object[]> resultByTransaction = new HashMap<>();
+        List<UUID> ids = transactions.stream().map(Transaction::getId).toList();
+        for (Object[] row : resultRepository.findStatusByTransactionIds(ids)) {
+            if (row[0] != null) {
+                resultByTransaction.put((UUID) row[0], row);
+            }
+            if (row[1] != null) {
+                resultByTransaction.put((UUID) row[1], row);
+            }
+        }
+
+        List<WorkspaceTransactionResponse> items = transactions.stream()
+                .map(transaction -> {
+                    Object[] result = resultByTransaction.get(transaction.getId());
+                    String statusValue = result == null
+                            ? "PENDING"
+                            : ((ReconciliationStatus) result[2]).name();
+                    UUID runId = result == null ? null : (UUID) result[3];
+                    return new WorkspaceTransactionResponse(
+                            transaction.getId(),
+                            transaction.getTransactionReference(),
+                            transaction.getAccountNumber(),
+                            transaction.getTransactionType(),
+                            transaction.getAmount(),
+                            transaction.getCurrency(),
+                            transaction.getTransactionDate(),
+                            transaction.getDescription(),
+                            statusValue,
+                            runId);
+                })
+                .toList();
+        return new TransactionPageResponse(items, total);
+    }
+
+    private void ensureFileExists(UUID fileId, UUID ownerId) {
+        if (fileRepository.findByIdAndOwnerId(fileId, ownerId).isEmpty()) {
             throw new ResourceNotFoundException("Uploaded file not found");
         }
     }

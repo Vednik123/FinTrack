@@ -18,7 +18,7 @@ import { useAuth } from '@/hooks/useAuth'
 const STEPS = [
   {
     title: 'Create your account',
-    body: 'Sign up with your work email and open a FinTrack workspace that already contains sample transactions to explore.',
+    body: 'Sign up with your work email and open a private FinTrack workspace for your organization.',
   },
   {
     title: 'Upload two CSVs',
@@ -30,7 +30,7 @@ const STEPS = [
   },
   {
     title: 'Review and report',
-    body: 'Work through discrepancies, add resolution notes, then export results and reports as CSV, JSON or PDF.',
+    body: 'Work through discrepancies, add resolution notes, then export reconciliation summaries as CSV.',
   },
 ]
 
@@ -53,7 +53,7 @@ const FEATURES: Array<{ icon: LucideIcon; title: string; body: string }> = [
   {
     icon: FileChartColumn,
     title: 'Reports and exports',
-    body: 'Turn each run into a report and export reconciliation results, discrepancies or the transaction register in a few clicks.',
+    body: 'Review persisted reconciliation summaries and export run totals or discrepancy details as CSV.',
   },
   {
     icon: Activity,
@@ -67,7 +67,7 @@ const FEATURES: Array<{ icon: LucideIcon; title: string; body: string }> = [
   },
 ]
 
-const HERO_POINTS = ['4-step workflow', 'CSV in, reports out', 'Seeded sample workspace']
+const HERO_POINTS = ['4-step workflow', 'CSV in, reports out', 'Account-scoped workspace']
 
 export default function Landing() {
   const { user, isReady } = useAuth()
@@ -284,8 +284,8 @@ export default function Landing() {
           <div>
             <Brand to="/" subtitle="Transaction Operations" />
             <p className="mt-3 max-w-[54ch] text-[12.5px] leading-relaxed text-muted-foreground">
-              Bank-to-ledger reconciliation for finance and operations teams. This prototype keeps accounts and
-              sessions in your browser.
+              Bank-to-ledger reconciliation for finance and operations teams. Accounts and workspace records are
+              stored by the FinTrack backend.
             </p>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] font-medium text-muted-foreground">

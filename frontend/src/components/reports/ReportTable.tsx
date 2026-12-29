@@ -73,19 +73,19 @@ export function ReportTable() {
   return (
     <Card className="overflow-hidden">
       <div className="px-5 pb-4 pt-4">
-        <h3 className="text-[14px] font-semibold leading-5 tracking-[-0.005em] text-foreground">Report History</h3>
+        <h3 className="text-[14px] font-semibold leading-5 tracking-[-0.005em] text-foreground">Available Run Exports</h3>
         <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-          Generated operational reports. Downloads are created in your browser as CSV files.
+          CSV exports are generated on demand from persisted reconciliation and discrepancy data.
         </p>
       </div>
       <div className="border-t border-border">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead>Report ID</TableHead>
-              <TableHead>Report Name</TableHead>
+              <TableHead>Run summary</TableHead>
+              <TableHead>Source files</TableHead>
               <TableHead>Reconciliation Run</TableHead>
-              <TableHead>Generated Date</TableHead>
+              <TableHead>Run date</TableHead>
               <TableHead className="text-right">Total Records</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Download</TableHead>

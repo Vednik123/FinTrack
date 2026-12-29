@@ -47,6 +47,8 @@ public class ReconciliationResultMapper {
         response.setStatus(result.getStatus());
         response.setDifferenceAmount(result.getDifferenceAmount());
         response.setRemarks(result.getRemarks());
+        response.setResolutionStatus(result.getResolutionStatus());
+        response.setResolutionNote(result.getResolutionNote());
         response.setCreatedAt(result.getCreatedAt());
 
         return response;

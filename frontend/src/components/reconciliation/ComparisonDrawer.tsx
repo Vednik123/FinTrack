@@ -101,12 +101,18 @@ export function ComparisonDrawer({ result, open, onOpenChange }: ComparisonDrawe
   const dateDiffers = Boolean(result.bankDate && result.internalDate && result.bankDate !== result.internalDate)
   const showDifferenceValue = !isMatched && result.status !== 'DUPLICATE' && result.difference !== 0
 
-  const handleResolve = () => {
-    const discrepancy = resolveResult(result, note)
-    toast.success(`${discrepancy.id} marked as resolved`, {
-      description: `${statusLabel(result.status)} on ${result.accountId} has been closed.`,
-    })
-    setNote('')
+  const handleResolve = async () => {
+    try {
+      const discrepancy = await resolveResult(result, note)
+      toast.success(`${discrepancy.id} marked as resolved`, {
+        description: `${statusLabel(result.status)} on ${result.accountId} has been closed.`,
+      })
+      setNote('')
+    } catch (error) {
+      toast.error('Could not resolve discrepancy', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    }
   }
 
   return (

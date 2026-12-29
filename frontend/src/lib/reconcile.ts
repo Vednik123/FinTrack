@@ -7,21 +7,19 @@ import { toISODate } from './utils'
 import { getRowValue, type CsvRow } from './csv'
 
 export const BANK_COLUMNS = [
-  'transaction_id',
-  'account_id',
+  'transactionReference',
+  'accountNumber',
   'amount',
   'currency',
-  'transaction_date',
-  'description',
+  'transactionDate',
 ] as const
 
 export const INTERNAL_COLUMNS = [
-  'reference_id',
-  'account_id',
+  'transactionReference',
+  'accountNumber',
   'amount',
   'currency',
-  'transaction_date',
-  'description',
+  'transactionDate',
 ] as const
 
 export interface RawRecord {
@@ -39,8 +37,9 @@ export interface ParsedRecords {
 }
 
 export function findMissingColumns(headers: string[], required: readonly string[]) {
-  const present = new Set(headers.map((header) => header.trim().toLowerCase()))
-  return required.filter((column) => !present.has(column))
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  const present = new Set(headers.map(normalize))
+  return required.filter((column) => !present.has(normalize(column)))
 }
 
 function normalizeDate(raw: string): string | null {
@@ -73,9 +72,9 @@ export function parseRecords(rows: CsvRow[], idColumn: string): ParsedRecords {
 
   for (const row of rows) {
     const id = getRowValue(row, idColumn)?.trim()
-    const accountId = getRowValue(row, 'account_id')?.trim()
+    const accountId = getRowValue(row, 'accountNumber')?.trim()
     const amount = parseAmount(getRowValue(row, 'amount'))
-    const date = normalizeDate(getRowValue(row, 'transaction_date') ?? '')
+    const date = normalizeDate(getRowValue(row, 'transactionDate') ?? '')
     const currency = (getRowValue(row, 'currency')?.trim() || 'INR').toUpperCase()
     const description = getRowValue(row, 'description')?.trim() || ''
 
@@ -97,6 +96,7 @@ export interface ReconciliationSummary {
   matched: number
   amountMismatch: number
   dateMismatch: number
+  reviewRequired: number
   missingInBank: number
   missingInInternal: number
   duplicates: number
@@ -263,6 +263,7 @@ export function reconcile(
     matched: count('MATCHED'),
     amountMismatch: count('AMOUNT_MISMATCH'),
     dateMismatch: count('DATE_MISMATCH'),
+    reviewRequired: count('REVIEW_REQUIRED'),
     missingInBank: count('MISSING_IN_BANK'),
     missingInInternal: count('MISSING_IN_INTERNAL'),
     duplicates: count('DUPLICATE'),
@@ -279,6 +280,7 @@ export function summarizeResults(results: ReconciliationResult[]): Omit<Reconcil
     matched: count('MATCHED'),
     amountMismatch: count('AMOUNT_MISMATCH'),
     dateMismatch: count('DATE_MISMATCH'),
+    reviewRequired: count('REVIEW_REQUIRED'),
     missingInBank: count('MISSING_IN_BANK'),
     missingInInternal: count('MISSING_IN_INTERNAL'),
     duplicates: count('DUPLICATE'),

@@ -8,6 +8,8 @@
 # Java
 backend/target/
 backend/uploads/
+backend/.local/
+backend/.env
 *.class
 
 # Node

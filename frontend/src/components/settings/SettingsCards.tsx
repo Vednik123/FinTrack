@@ -1,4 +1,5 @@
 import { Controller, useForm } from 'react-hook-form'
+import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
@@ -25,8 +26,6 @@ const TIME_ZONE_OPTIONS = [
   { value: 'America/New_York (GMT−05:00)', label: 'America/New_York (GMT−05:00)' },
   { value: 'UTC', label: 'UTC' },
 ]
-
-const ROLE_OPTIONS = ['Administrator', 'Finance Analyst', 'Operations Manager', 'Auditor']
 
 function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null
@@ -83,10 +82,18 @@ export function GeneralSettingsCard() {
     defaultValues: settings.general,
   })
 
-  const onSubmit = (values: GeneralValues) => {
-    updateSettings({ general: values })
-    reset(values)
-    toast.success('General settings saved', { description: `Workspace defaults updated for ${values.workspaceName}.` })
+  useEffect(() => reset(settings.general), [reset, settings.general])
+
+  const onSubmit = async (values: GeneralValues) => {
+    try {
+      await updateSettings({ general: values })
+      reset(values)
+      toast.success('General settings saved', { description: `Workspace defaults updated for ${values.workspaceName}.` })
+    } catch (error) {
+      toast.error('Could not save general settings', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    }
   }
 
   return (
@@ -165,7 +172,7 @@ export function GeneralSettingsCard() {
           </div>
 
           <p className="text-[12px] leading-relaxed text-muted-foreground">
-            Amounts across FinTrack are displayed in INR. The default currency is applied to newly imported records.
+            CSV records retain their supplied currency. The default currency is a workspace display preference.
           </p>
         </CardContent>
         <SaveFooter isDirty={isDirty} isSubmitting={isSubmitting} />
@@ -223,25 +230,37 @@ export function ReconciliationSettingsCard() {
     },
   })
 
+  useEffect(() => reset({
+    ...settings.reconciliation.criteria,
+    dateToleranceDays: settings.reconciliation.dateToleranceDays,
+    amountTolerance: settings.reconciliation.amountTolerance,
+  }), [reset, settings.reconciliation])
+
   const criteriaError = errors.accountId?.message
 
-  const onSubmit = (values: ReconciliationValues) => {
-    updateSettings({
-      reconciliation: {
-        criteria: {
-          accountId: values.accountId,
-          amount: values.amount,
-          currency: values.currency,
-          date: values.date,
+  const onSubmit = async (values: ReconciliationValues) => {
+    try {
+      await updateSettings({
+        reconciliation: {
+          criteria: {
+            accountId: values.accountId,
+            amount: values.amount,
+            currency: values.currency,
+            date: values.date,
+          },
+          dateToleranceDays: values.dateToleranceDays,
+          amountTolerance: values.amountTolerance,
         },
-        dateToleranceDays: values.dateToleranceDays,
-        amountTolerance: values.amountTolerance,
-      },
-    })
-    reset(values)
-    toast.success('Reconciliation settings saved', {
-      description: 'Defaults will apply to the next reconciliation you run.',
-    })
+      })
+      reset(values)
+      toast.success('Reconciliation settings saved', {
+        description: 'Defaults will apply to the next reconciliation you run.',
+      })
+    } catch (error) {
+      toast.error('Could not save reconciliation settings', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    }
   }
 
   return (
@@ -343,7 +362,6 @@ export function ReconciliationSettingsCard() {
 const profileSchema = z.object({
   name: z.string().trim().min(2, 'Enter your full name.').max(60, 'Use 60 characters or fewer.'),
   email: z.email('Enter a valid email address.'),
-  role: z.string().min(1, 'Select a role.'),
 })
 
 type ProfileValues = z.infer<typeof profileSchema>
@@ -352,14 +370,18 @@ export function ProfileSettingsCard() {
   const { settings, updateSettings } = useWorkspace()
   const {
     register,
-    control,
     handleSubmit,
     reset,
     formState: { errors, isDirty, isSubmitting },
   } = useForm<ProfileValues>({
     resolver: zodResolver(profileSchema),
-    defaultValues: settings.profile,
+    defaultValues: { name: settings.profile.name, email: settings.profile.email },
   })
+
+  useEffect(() => reset({
+    name: settings.profile.name,
+    email: settings.profile.email,
+  }), [reset, settings.profile.name, settings.profile.email])
 
   const onSubmit = async (values: ProfileValues) => {
     try {
@@ -398,30 +420,9 @@ export function ProfileSettingsCard() {
               <FieldError id="profile-name-error" message={errors.name?.message} />
             </div>
 
-            <div>
-              <Label htmlFor="profile-role" className="mb-1.5">
-                Role
-              </Label>
-              <Controller
-                control={control}
-                name="role"
-                render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <SelectTrigger id="profile-role" aria-label="Role">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ROLE_OPTIONS.map((role) => (
-                        <SelectItem key={role} value={role}>
-                          {role}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              />
-              <FieldError id="profile-role-error" message={errors.role?.message} />
-            </div>
+            <p className="self-end pb-2 text-[12px] text-muted-foreground">
+              Role: {settings.profile.role} (managed by your workspace)
+            </p>
           </div>
 
           <div>
@@ -493,10 +494,18 @@ export function NotificationSettingsCard() {
     defaultValues: settings.notifications,
   })
 
-  const onSubmit = (values: NotificationValues) => {
-    updateSettings({ notifications: values })
-    reset(values)
-    toast.success('Notification preferences saved', { description: 'Your alert settings have been updated.' })
+  useEffect(() => reset(settings.notifications), [reset, settings.notifications])
+
+  const onSubmit = async (values: NotificationValues) => {
+    try {
+      await updateSettings({ notifications: values })
+      reset(values)
+      toast.success('Notification preferences saved', { description: 'Your alert settings have been updated.' })
+    } catch (error) {
+      toast.error('Could not save notification preferences', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    }
   }
 
   return (

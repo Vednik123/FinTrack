@@ -91,9 +91,9 @@ export function toCsv<T>(rows: T[], columns: CsvColumn<T>[]) {
 }
 
 export function getRowValue(row: CsvRow, key: string) {
-  const direct = row[key]
-  if (direct !== undefined) return direct
-  const lowerKey = key.toLowerCase()
-  const match = Object.keys(row).find((candidate) => candidate.toLowerCase() === lowerKey)
+  const normalizedKey = key.trim().toLowerCase().replace(/[^a-z0-9]/g, '')
+  const match = Object.keys(row).find(
+    (candidate) => candidate.trim().toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedKey,
+  )
   return match ? row[match] : undefined
 }

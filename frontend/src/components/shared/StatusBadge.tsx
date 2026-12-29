@@ -9,6 +9,7 @@ const STATUS_MAP: Record<string, { label: string; tone: Tone }> = {
   DATE_MISMATCH: { label: 'Date mismatch', tone: 'info' },
   MISSING_IN_BANK: { label: 'Missing in bank', tone: 'danger' },
   MISSING_IN_INTERNAL: { label: 'Missing in internal', tone: 'danger' },
+  REVIEW_REQUIRED: { label: 'Review required', tone: 'warning' },
   DUPLICATE: { label: 'Duplicate', tone: 'neutral' },
   PENDING: { label: 'Pending', tone: 'neutral' },
   // Runs, jobs and uploads

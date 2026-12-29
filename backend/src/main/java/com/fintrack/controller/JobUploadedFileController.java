@@ -6,6 +6,7 @@ import com.fintrack.entity.UploadedFile;
 import com.fintrack.enums.FileType;
 import com.fintrack.mapper.UploadedFileMapper;
 import com.fintrack.service.UploadedFileService;
+import com.fintrack.service.CurrentUser;
 import com.fintrack.util.EnumParameterParser;
 import com.fintrack.util.UuidParameterParser;
 
@@ -19,6 +20,7 @@ import org.jboss.resteasy.reactive.RestForm;
 import org.jboss.resteasy.reactive.multipart.FileUpload;
 import org.eclipse.microprofile.openapi.annotations.Operation;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
+import io.quarkus.security.Authenticated;
 
 import java.util.List;
 import java.util.UUID;
@@ -27,6 +29,7 @@ import java.util.UUID;
  * REST controller for registering and retrieving files associated with a job.
  */
 @Path("/api/jobs/{jobId}/files")
+@Authenticated
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 @Tag(name = "Files", description = "Upload and list job transaction files")
@@ -34,13 +37,16 @@ public class JobUploadedFileController {
 
     private final UploadedFileService fileService;
     private final UploadedFileMapper fileMapper;
+    private final CurrentUser currentUser;
 
     @Inject
     public JobUploadedFileController(
             UploadedFileService fileService,
-            UploadedFileMapper fileMapper) {
+            UploadedFileMapper fileMapper,
+            CurrentUser currentUser) {
         this.fileService = fileService;
         this.fileMapper = fileMapper;
+        this.currentUser = currentUser;
     }
 
     @POST
@@ -52,6 +58,7 @@ public class JobUploadedFileController {
 
         UploadedFile file = fileService.registerFile(
                 jobId,
+                currentUser.id(),
                 request.getOriginalFileName(),
                 request.getFileType(),
                 request.getFileSize()
@@ -83,6 +90,7 @@ public class JobUploadedFileController {
 
         UploadedFile uploadedFile = fileService.uploadFile(
                 jobId,
+                currentUser.id(),
                 temporaryFile,
                 originalFileName,
                 fileType,
@@ -108,9 +116,10 @@ public class JobUploadedFileController {
         List<UploadedFile> files;
 
         if (fileType != null) {
-            files = fileService.getFilesByJobIdAndType(jobId, fileType);
+            files = fileService.getFilesByJobIdAndType(
+                    jobId, fileType, currentUser.id());
         } else {
-            files = fileService.getFilesByJobId(jobId);
+            files = fileService.getFilesByJobId(jobId, currentUser.id());
         }
 
         List<UploadedFileResponse> responses = files.stream()

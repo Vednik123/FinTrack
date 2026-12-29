@@ -22,14 +22,16 @@ function SummaryCell({ label, value, tone }: { label: string; value: ReactNode; 
 export function ReconciliationSummary({ summary }: { summary: SummaryData }) {
   return (
     <section aria-label="Reconciliation summary">
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:grid-cols-4 xl:grid-cols-7">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:grid-cols-4 xl:grid-cols-9">
         <SummaryCell label="Total bank records" value={formatNumber(summary.totalBank)} />
         <SummaryCell label="Total internal records" value={formatNumber(summary.totalInternal)} />
         <SummaryCell label="Matched" value={formatNumber(summary.matched)} tone="success" />
         <SummaryCell label="Amount mismatch" value={formatNumber(summary.amountMismatch)} tone="warning" />
         <SummaryCell label="Date mismatch" value={formatNumber(summary.dateMismatch)} tone="info" />
+        <SummaryCell label="Review required" value={formatNumber(summary.reviewRequired)} tone="warning" />
         <SummaryCell label="Missing in bank" value={formatNumber(summary.missingInBank)} tone="danger" />
         <SummaryCell label="Missing in internal" value={formatNumber(summary.missingInInternal)} tone="danger" />
+        <SummaryCell label="Duplicates" value={formatNumber(summary.duplicates)} tone="neutral" />
       </div>
     </section>
   )

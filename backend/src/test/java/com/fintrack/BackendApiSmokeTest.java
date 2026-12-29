@@ -1,6 +1,7 @@
 package com.fintrack;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.common.QuarkusTestResource;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Smoke-tests health and OpenAPI endpoints used during backend integration.
  */
 @QuarkusTest
+@QuarkusTestResource(JwtTestResource.class)
 class BackendApiSmokeTest {
 
     @Test

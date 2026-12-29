@@ -82,6 +82,7 @@ public class UploadedFileService {
     @Transactional
     public UploadedFile registerFile(
             UUID jobId,
+            UUID ownerId,
             String originalFileName,
             FileType fileType,
             Long fileSize) {
@@ -98,7 +99,8 @@ public class UploadedFileService {
             throw new BadRequestException("File size must be greater than zero");
         }
 
-        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+        ReconciliationJob job =
+                jobRepository.findByIdForUpdateAndOwner(jobId, ownerId);
         if (job == null) {
             throw new ResourceNotFoundException("Reconciliation job not found");
         }
@@ -114,6 +116,11 @@ public class UploadedFileService {
         uploadedFile.setFileStatus(FileStatus.UPLOADED);
         uploadedFile.setFileSize(fileSize);
         uploadedFile.setReconciliationJob(job);
+        if (fileType == FileType.BANK) {
+            job.setBankFileName(originalFileName);
+        } else {
+            job.setInternalFileName(originalFileName);
+        }
 
         fileRepository.persist(uploadedFile);
 
@@ -126,12 +133,14 @@ public class UploadedFileService {
     @Transactional
     public UploadedFile uploadFile(
             UUID jobId,
+            UUID ownerId,
             Path temporaryFile,
             String originalFileName,
             String fileTypeValue,
             long fileSize) {
 
-        ReconciliationJob job = jobRepository.findByIdForUpdate(jobId);
+        ReconciliationJob job =
+                jobRepository.findByIdForUpdateAndOwner(jobId, ownerId);
         if (job == null) {
             throw new ResourceNotFoundException("Reconciliation job not found");
         }
@@ -194,6 +203,11 @@ public class UploadedFileService {
         uploadedFile.setFileSize(fileSize);
         uploadedFile.setStorageKey(storageKey);
         uploadedFile.setReconciliationJob(job);
+        if (fileType == FileType.BANK) {
+            job.setBankFileName(safeOriginalFileName);
+        } else {
+            job.setInternalFileName(safeOriginalFileName);
+        }
 
         fileRepository.persistAndFlush(uploadedFile);
 
@@ -208,8 +222,10 @@ public class UploadedFileService {
      * @return validation and import summary
      */
     @Transactional
-    public FileProcessingResponse validateAndImport(UUID fileId) {
-        UploadedFile file = fileRepository.findByIdForUpdate(fileId);
+    public FileProcessingResponse validateAndImport(
+            UUID fileId, UUID ownerId) {
+        UploadedFile file =
+                fileRepository.findByIdForUpdateAndOwner(fileId, ownerId);
         if (file == null) {
             throw new ResourceNotFoundException("Uploaded file not found");
         }
@@ -264,15 +280,16 @@ public class UploadedFileService {
     /**
      * Retrieves an uploaded file using its UUID.
      */
-    public Optional<UploadedFile> getFileById(UUID fileId) {
-        return fileRepository.findByIdOptional(fileId);
+    public Optional<UploadedFile> getFileById(UUID fileId, UUID ownerId) {
+        return fileRepository.findByIdAndOwnerId(fileId, ownerId);
     }
 
     /**
      * Retrieves the persisted validation and import summary for a file.
      */
-    public FileProcessingResponse getFileProcessingStatus(UUID fileId) {
-        UploadedFile file = fileRepository.findByIdOptional(fileId)
+    public FileProcessingResponse getFileProcessingStatus(
+            UUID fileId, UUID ownerId) {
+        UploadedFile file = fileRepository.findByIdAndOwnerId(fileId, ownerId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Uploaded file not found"));
         return toProcessingResponse(
@@ -284,22 +301,28 @@ public class UploadedFileService {
     /**
      * Retrieves all files associated with a reconciliation job.
      */
-    public List<UploadedFile> getFilesByJobId(UUID jobId) {
-        ensureJobExists(jobId);
-        return fileRepository.findByJobId(jobId);
+    public List<UploadedFile> getFilesByJobId(
+            UUID jobId, UUID ownerId) {
+        ensureJobExists(jobId, ownerId);
+        return fileRepository.findByJobIdAndOwnerId(jobId, ownerId);
     }
 
     /**
      * Retrieves files of a particular type belonging to a job.
      */
     public List<UploadedFile> getFilesByJobIdAndType(
-            UUID jobId, FileType fileType) {
-        ensureJobExists(jobId);
-        return fileRepository.findByJobIdAndFileType(jobId, fileType);
+            UUID jobId, FileType fileType, UUID ownerId) {
+        ensureJobExists(jobId, ownerId);
+        return fileRepository.findByJobIdAndFileTypeAndOwnerId(
+                jobId, fileType, ownerId);
     }
 
-    private void ensureJobExists(UUID jobId) {
-        if (jobRepository.findByIdOptional(jobId).isEmpty()) {
+    public List<UploadedFile> getFilesByOwnerId(UUID ownerId) {
+        return fileRepository.findByOwnerId(ownerId);
+    }
+
+    private void ensureJobExists(UUID jobId, UUID ownerId) {
+        if (jobRepository.findByIdAndOwnerId(jobId, ownerId) == null) {
             throw new ResourceNotFoundException("Reconciliation job not found");
         }
     }

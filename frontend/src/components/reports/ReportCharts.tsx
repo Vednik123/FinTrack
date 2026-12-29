@@ -14,12 +14,6 @@ import {
   YAxis,
 } from 'recharts'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  discrepancyBreakdown,
-  matchedVsUnmatched,
-  reportTotals,
-  successTrend,
-} from '@/data/mockReports'
 import { cn, formatCompact, formatNumber, formatPercent } from '@/lib/utils'
 
 interface ChartTooltipProps {
@@ -96,7 +90,13 @@ function BreakdownTooltip({ active, payload }: ChartTooltipProps) {
   )
 }
 
-export function SuccessTrendChart({ className }: { className?: string }) {
+export function SuccessTrendChart({
+  className,
+  data,
+}: {
+  className?: string
+  data: TrendDatum[]
+}) {
   return (
     <Card className={cn('min-w-0', className)}>
       <CardHeader className="pb-2">
@@ -107,7 +107,7 @@ export function SuccessTrendChart({ className }: { className?: string }) {
       </CardHeader>
       <div className="h-[244px] w-full px-2 pb-4 pt-1">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={successTrend} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
+          <LineChart data={data} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
             <CartesianGrid stroke="#E8ECF2" strokeDasharray="4 4" vertical={false} />
             <XAxis
               dataKey="period"
@@ -143,9 +143,21 @@ export function SuccessTrendChart({ className }: { className?: string }) {
   )
 }
 
-export function MatchedDistributionChart({ className }: { className?: string }) {
-  const total = reportTotals.transactionsProcessed
-  const matchRate = total > 0 ? (reportTotals.matchedTransactions / total) * 100 : 0
+export function MatchedDistributionChart({
+  className,
+  matched,
+  unmatched,
+}: {
+  className?: string
+  matched: number
+  unmatched: number
+}) {
+  const total = matched + unmatched
+  const matchRate = total > 0 ? (matched / total) * 100 : 0
+  const matchedVsUnmatched: DistributionDatum[] = [
+    { key: 'matched', label: 'Matched', value: matched, percent: total ? matched / total * 100 : 0, color: '#22836A' },
+    { key: 'unmatched', label: 'Unmatched', value: unmatched, percent: total ? unmatched / total * 100 : 0, color: '#D08A24' },
+  ]
 
   return (
     <Card className={cn('min-w-0', className)}>
@@ -206,8 +218,14 @@ export function MatchedDistributionChart({ className }: { className?: string }) 
   )
 }
 
-export function DiscrepancyBreakdownChart({ className }: { className?: string }) {
-  const total = discrepancyBreakdown.reduce((sum, item) => sum + item.count, 0)
+export function DiscrepancyBreakdownChart({
+  className,
+  data,
+}: {
+  className?: string
+  data: BreakdownDatum[]
+}) {
+  const total = data.reduce((sum, item) => sum + item.count, 0)
 
   return (
     <Card className={cn('min-w-0', className)}>
@@ -215,14 +233,14 @@ export function DiscrepancyBreakdownChart({ className }: { className?: string })
         <div>
           <CardTitle>Discrepancy Breakdown</CardTitle>
           <CardDescription>
-            {formatNumber(total)} discrepancies categorised across the current month.
+            {formatNumber(total)} persisted discrepancies across completed reconciliations.
           </CardDescription>
         </div>
       </CardHeader>
       <div className="h-[232px] w-full px-2 pb-4 pt-2">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
-            data={discrepancyBreakdown}
+            data={data}
             layout="vertical"
             margin={{ top: 0, right: 48, left: 8, bottom: 0 }}
             barCategoryGap={14}
@@ -247,7 +265,7 @@ export function DiscrepancyBreakdownChart({ className }: { className?: string })
             />
             <Tooltip content={(props) => <BreakdownTooltip {...props} />} cursor={{ fill: '#f4f6f9' }} />
             <Bar dataKey="count" barSize={16} radius={[0, 3, 3, 0]}>
-              {discrepancyBreakdown.map((entry) => (
+              {data.map((entry) => (
                 <Cell key={entry.category} fill={entry.color} />
               ))}
               <LabelList

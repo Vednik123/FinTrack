@@ -50,6 +50,11 @@ export function explainDifference(input: ExplainInput): Explanation {
         text: `Amounts agree, but the bank value date (${bankDate ? formatDate(bankDate) : '—'}) and the internal posting date (${internalDate ? formatDate(internalDate) : '—'}) are ${days ?? 'several'} day${days === 1 ? '' : 's'} apart.`,
       }
     }
+    case 'REVIEW_REQUIRED':
+      return {
+        tone: 'warning',
+        text: 'This record requires manual review because the available transaction details do not meet the reconciliation matching criteria.',
+      }
     case 'MISSING_IN_INTERNAL':
       return {
         tone: 'danger',

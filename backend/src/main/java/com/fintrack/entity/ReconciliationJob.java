@@ -5,10 +5,14 @@ import jakarta.persistence.*;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import com.fintrack.enums.JobStatus;
+import com.fintrack.entity.AppUser;
 @Entity
 @Table(
     name = "reconciliation_jobs",
-    indexes = @Index(name = "idx_job_status_created", columnList = "status, created_at")
+    indexes = {
+        @Index(name = "idx_job_status_created", columnList = "status, created_at"),
+        @Index(name = "idx_job_owner_created", columnList = "owner_user_id, created_at")
+    }
 )
 public class ReconciliationJob {
 
@@ -18,6 +22,10 @@ public class ReconciliationJob {
 
     @Column(name = "job_name", nullable = false)
     private String jobName;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_user_id")
+    private AppUser owner;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -70,6 +78,14 @@ public class ReconciliationJob {
 
     public void setJobName(String jobName) {
         this.jobName = jobName;
+    }
+
+    public AppUser getOwner() {
+        return owner;
+    }
+
+    public void setOwner(AppUser owner) {
+        this.owner = owner;
     }
 
     public JobStatus getStatus() {

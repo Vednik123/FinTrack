@@ -70,7 +70,7 @@ export default function Signup() {
   return (
     <AuthLayout
       title="Create your FinTrack account"
-      subtitle="Open a workspace with sample transactions, then reconcile your first statement in minutes."
+      subtitle="Create an account to upload your files and manage reconciliation work securely."
       footer={
         <p>
           Already have an account?{' '}
@@ -166,7 +166,7 @@ export default function Signup() {
       </form>
 
       <p className="mt-4 text-[12px] leading-relaxed text-muted-foreground">
-        New accounts open as workspace administrators so you can explore reconciliation settings and sample data.
+        New accounts receive the standard finance analyst role. Workspace roles are assigned by the backend.
       </p>
     </AuthLayout>
   )

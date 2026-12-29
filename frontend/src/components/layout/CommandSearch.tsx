@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useWorkspace } from '@/hooks/useWorkspace'
-import { api } from '@/services/api'
+import { api, toTransaction } from '@/services/api'
 import type { Transaction } from '@/types'
 import { cn, formatCurrency } from '@/lib/utils'
 
@@ -58,8 +58,8 @@ export function CommandSearch({ open, onOpenChange }: CommandSearchProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [transactionsLoading, setTransactionsLoading] = useState(false)
+  const [transactionSearchError, setTransactionSearchError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const transactionsLoadedRef = useRef(false)
 
   useEffect(() => {
     if (!open) {
@@ -69,24 +69,38 @@ export function CommandSearch({ open, onOpenChange }: CommandSearchProps) {
   }, [open])
 
   useEffect(() => {
-    if (!open || transactionsLoadedRef.current) return
+    const needle = query.trim()
+    if (!open || !needle) {
+      setTransactions([])
+      setTransactionSearchError(null)
+      return
+    }
     let cancelled = false
-    setTransactionsLoading(true)
-    api
-      .getTransactions()
+    const timeout = window.setTimeout(() => {
+      setTransactionsLoading(true)
+      setTransactionSearchError(null)
+      api
+      .getTransactions({ search: needle, limit: 10, offset: 0 })
       .then((data) => {
         if (cancelled) return
-        transactionsLoadedRef.current = true
-        setTransactions(data)
+        setTransactions(data.items.map(toTransaction))
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setTransactionSearchError(
+            error instanceof Error ? error.message : 'Transaction search is unavailable.',
+          )
+        }
+      })
       .finally(() => {
         if (!cancelled) setTransactionsLoading(false)
       })
+    }, 180)
     return () => {
       cancelled = true
+      window.clearTimeout(timeout)
     }
-  }, [open])
+  }, [open, query])
 
   const results = useMemo<SearchResult[]>(() => {
     const needle = query.trim().toLowerCase()
@@ -218,9 +232,11 @@ export function CommandSearch({ open, onOpenChange }: CommandSearchProps) {
         <div className="max-h-[360px] overflow-y-auto p-2">
           {results.length === 0 ? (
             <div className="px-3 py-10 text-center">
-              <p className="text-[13px] font-medium text-foreground">No results found</p>
+              <p className="text-[13px] font-medium text-foreground">
+                {transactionSearchError ? 'Search could not complete' : 'No results found'}
+              </p>
               <p className="mt-1 text-[12.5px] text-muted-foreground">
-                Nothing matches “{query.trim()}”. Try a transaction ID, account ID or run ID.
+                {transactionSearchError ?? `Nothing matches “${query.trim()}”. Try a transaction ID, account ID or run ID.`}
               </p>
             </div>
           ) : (

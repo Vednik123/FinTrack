@@ -1,5 +1,6 @@
 package com.fintrack.service;
 
+import com.fintrack.dto.SettingsRequest;
 import com.fintrack.entity.ReconciliationJob;
 import com.fintrack.entity.ReconciliationResult;
 import com.fintrack.entity.Transaction;
@@ -50,10 +51,15 @@ public class ReconciliationExecutionService {
      * @return completed job with consistent transaction statistics
      */
     @Transactional
-    public ReconciliationJob execute(UUID jobId) {
-        ReconciliationJob job = jobRepository.findByIdOptional(jobId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException("Reconciliation job not found"));
+    public ReconciliationJob execute(
+            UUID jobId,
+            UUID ownerId,
+            SettingsRequest.Reconciliation options) {
+        ReconciliationJob job =
+                jobRepository.findByIdForUpdateAndOwner(jobId, ownerId);
+        if (job == null) {
+            throw new ResourceNotFoundException("Reconciliation job not found");
+        }
         if (job.getStatus() != JobStatus.PROCESSING) {
             throw new ConflictException(
                     "Only processing jobs can execute reconciliation");
@@ -71,7 +77,7 @@ public class ReconciliationExecutionService {
                         jobId, TransactionType.INTERNAL);
         List<ReconciliationDecision> decisions =
                 reconciliationEngine.reconcile(
-                        bankTransactions, internalTransactions);
+                        bankTransactions, internalTransactions, options);
 
         int totalTransactions = Math.addExact(
                 bankTransactions.size(), internalTransactions.size());
@@ -111,5 +117,9 @@ public class ReconciliationExecutionService {
         job.setCompletedAt(LocalDateTime.now());
         job.setErrorMessage(null);
         return job;
+    }
+
+    public void validateOptions(SettingsRequest.Reconciliation options) {
+        reconciliationEngine.validateOptions(options);
     }
 }

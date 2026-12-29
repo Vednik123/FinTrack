@@ -19,8 +19,15 @@ $env:DB_USERNAME = $settings['POSTGRES_USER']
 $env:DB_PASSWORD = $settings['POSTGRES_PASSWORD']
 $env:DB_JDBC_URL = "jdbc:postgresql://localhost:$($settings['POSTGRES_PORT'])/$($settings['POSTGRES_DB'])"
 $env:FINTRACK_UPLOAD_DIRECTORY = (Join-Path (Get-Location) 'uploads')
+$jwt = node .\scripts\generate-dev-jwt-keys.mjs | ConvertFrom-Json
+$env:FINTRACK_JWT_PRIVATE_KEY_LOCATION = $jwt.privateKeyLocation
+$env:FINTRACK_JWT_PUBLIC_KEY_LOCATION = $jwt.publicKeyLocation
 mvn quarkus:dev
 ```
+
+The generated development keys are stored under `backend\.local` (ignored by
+Git). Use production-managed keys and configure `FINTRACK_JWT_PRIVATE_KEY_LOCATION`
+and `FINTRACK_JWT_PUBLIC_KEY_LOCATION` explicitly outside development.
 
 For the local React development server, dev mode allows the configured
 `FRONTEND_ORIGIN`, defaulting to `http://localhost:5173`. CORS is not enabled
@@ -63,6 +70,32 @@ filesystem paths, and storage keys are not included in API responses.
 - `ReconciliationStatus`: `MATCHED`, `AMOUNT_MISMATCH`, `DATE_MISMATCH`,
   `MISSING_IN_BANK`, `MISSING_IN_INTERNAL`, `DUPLICATE`, `REVIEW_REQUIRED`
 
+## Authentication and account scope
+
+All `/api` endpoints require a bearer token except registration and login.
+Tokens are short-lived (30 minutes by default); logout revokes the current
+token. Send `Authorization: Bearer <accessToken>` on protected requests.
+
+### `POST /api/auth/register`
+
+Accepts `name`, `email`, and `password`, and returns an `AuthResponse` with a
+bearer token and public user profile. New accounts receive the
+`FINANCE_ANALYST` role; clients cannot choose or edit roles.
+
+### `POST /api/auth/login`
+
+Accepts `email` and `password`; invalid credentials return `401`.
+
+### `GET /api/auth/me`, `PATCH /api/auth/me`, `POST /api/auth/logout`
+
+Read or update the authenticated user's name and email, or revoke the current
+bearer token. Profile updates do not allow role changes.
+
+Jobs created after authentication are owned by the creating account. Job,
+file, transaction, result, dashboard, discrepancy, and settings queries are
+scoped to that account. Existing jobs are left unchanged and have no owner;
+they are not exposed to new accounts until deliberately assigned.
+
 ## Jobs
 
 ### `POST /api/jobs`
@@ -101,6 +134,34 @@ result). `discrepancyCount` counts source records not in matched pairs.
 Therefore `matchedTransactions + discrepancyCount == totalTransactions`.
 `resultCounts` counts result rows, so it is not expected to sum to the source
 transaction total.
+
+### `GET /api/transactions`
+
+Search and page account-scoped transactions. Supported query parameters are
+`search`, `source`, `status`, `from`, `to`, `sort`, `direction`, `limit` (1–500),
+and `offset`. The response contains `items` and the matching `total`.
+
+### `GET /api/dashboard?days=14`
+
+Returns account-scoped operational metrics, daily activity, reconciliation
+status counts, monthly success trend, and recent runs. `days` must be between
+1 and 90.
+
+### `GET /api/settings`, `PUT /api/settings`
+
+Read or update the authenticated account's workspace, reconciliation, and
+notification preferences. The update body contains `general`,
+`reconciliation`, and `notifications`; profile data is managed separately.
+
+### `GET /api/discrepancies`
+
+List account-scoped discrepancies. Optional filters are `status`, `type`, and
+`search`.
+
+### `PATCH /api/discrepancies/{discrepancyId}`
+
+Update `status` (`OPEN`, `UNDER_REVIEW`, or `RESOLVED`) and an optional
+`resolutionNote`.
 
 ## Files
 
@@ -268,18 +329,16 @@ transaction values.
 
 ## Frontend workflow
 
-1. Create a job and retain its UUID.
-2. Upload one or more `BANK` and `INTERNAL` CSV files.
-3. Call the validate endpoint for every uploaded file and display its summary
-   and row-level errors.
-4. Ensure there is at least one processed file for each type and no pending
-   uploads, then start reconciliation.
-5. Retrieve the job, statistics, and result list; filter results by status as
-   needed.
+1. Register or log in and retain the returned bearer token.
+2. Create a job and upload one `BANK` and one `INTERNAL` CSV under that job.
+3. Validate both uploaded files and display the returned summary or row errors.
+4. Start reconciliation with the job's matching options.
+5. Retrieve the job, statistics, and result list; review and update discrepancy
+   states as needed.
 
-Authentication is not implemented. The frontend must not treat the API as
-protected; add an identity provider and agree on an authorization contract
-before exposing this service beyond a trusted network.
+The frontend report summaries are derived from persisted API data and exported
+as CSV in the browser; there is not a persisted report-generation endpoint or
+notification event feed. Notification preferences are persisted by settings.
 
 ## PowerShell 7 example
 

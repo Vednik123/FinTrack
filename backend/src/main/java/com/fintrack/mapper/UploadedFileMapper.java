@@ -26,6 +26,10 @@ public class UploadedFileMapper {
         response.setFileStatus(file.getFileStatus());
         response.setFileSize(file.getFileSize());
         response.setUploadedAt(file.getUploadedAt());
+        response.setJobId(file.getReconciliationJob().getId());
+        response.setJobName(file.getReconciliationJob().getJobName());
+        response.setValidRecordCount(file.getValidRecordCount());
+        response.setImportedRecordCount(file.getImportedRecordCount());
 
         return response;
     }

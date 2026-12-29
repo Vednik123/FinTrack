@@ -28,8 +28,8 @@ export function FilePreview({ file, onReplace, onRemove }: FilePreviewProps) {
             {!isInvalid && (
               <>
                 {' · '}
-                {formatNumber(file.recordCount)} valid {file.recordCount === 1 ? 'record' : 'records'}
-                {file.skipped > 0 ? ` · ${formatNumber(file.skipped)} rows skipped` : ''}
+                {formatNumber(file.recordCount)} candidate {file.recordCount === 1 ? 'record' : 'records'}
+                {file.skipped > 0 ? ` · ${formatNumber(file.skipped)} rows need review` : ''}
               </>
             )}
           </p>

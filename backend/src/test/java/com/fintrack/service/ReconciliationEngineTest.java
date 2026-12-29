@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * Exercises deterministic one-to-one reconciliation and discrepancy handling.
@@ -30,6 +31,48 @@ class ReconciliationEngineTest {
     }
 
     @Test
+    void matchesBusinessFieldsWhenReferencePrefixesDiffer() {
+        Transaction bank = transaction(
+                "REF-42", "A-1", "USD", "10.00", "2026-10-01");
+        Transaction internal = transaction(
+                "TXN-42", "A-1", "USD", "10.0000", "2026-10-01");
+
+        ReconciliationDecision decision = engine.reconcile(
+                List.of(bank), List.of(internal)).getFirst();
+
+        assertEquals(ReconciliationStatus.MATCHED, decision.status());
+        assertSame(bank, decision.bankTransaction());
+        assertSame(internal, decision.internalTransaction());
+    }
+
+    @Test
+    void exactBusinessMatchTakesPrecedenceOverConflictingReference() {
+        Transaction bank = transaction(
+                "REF-1", "A-1", "USD", "10", "2026-10-01");
+        Transaction referenceCandidate = transaction(
+                "REF-1", "A-1", "USD", "9", "2026-10-01");
+        Transaction exactBusinessCandidate = transaction(
+                "TXN-1", "A-1", "USD", "10", "2026-10-01");
+
+        List<ReconciliationDecision> decisions = engine.reconcile(
+                List.of(bank),
+                List.of(referenceCandidate, exactBusinessCandidate));
+
+        assertEquals(2, decisions.size());
+        assertEquals(1, decisions.stream()
+                .filter(result -> result.status() == ReconciliationStatus.MATCHED)
+                .count());
+        assertEquals(1, decisions.stream()
+                .filter(result -> result.status() == ReconciliationStatus.MISSING_IN_BANK)
+                .count());
+        ReconciliationDecision match = decisions.stream()
+                .filter(result -> result.status() == ReconciliationStatus.MATCHED)
+                .findFirst()
+                .orElseThrow();
+        assertSame(exactBusinessCandidate, match.internalTransaction());
+    }
+
+    @Test
     void prioritizesAmountMismatchThenDateMismatch() {
         ReconciliationDecision amountMismatch = engine.reconcile(
                 List.of(transaction("R-1", "A-1", "USD", "-10.00", "2026-10-01")),
@@ -43,6 +86,32 @@ class ReconciliationEngineTest {
         assertEquals(ReconciliationStatus.AMOUNT_MISMATCH, amountMismatch.status());
         assertEquals(new BigDecimal("-1.25"), amountMismatch.differenceAmount());
         assertEquals(ReconciliationStatus.DATE_MISMATCH, dateMismatch.status());
+    }
+
+    @Test
+    void classifiesAmountAndDateMismatchesAcrossDifferentReferences() {
+        ReconciliationDecision amountMismatch = engine.reconcile(
+                List.of(transaction("REF-1", "A-1", "USD", "10", "2026-10-01")),
+                List.of(transaction("TXN-1", "A-1", "USD", "9", "2026-10-01")))
+                .getFirst();
+        ReconciliationDecision dateMismatch = engine.reconcile(
+                List.of(transaction("REF-2", "A-2", "USD", "10", "2026-10-01")),
+                List.of(transaction("TXN-2", "A-2", "USD", "10", "2026-10-02")))
+                .getFirst();
+
+        assertEquals(ReconciliationStatus.AMOUNT_MISMATCH, amountMismatch.status());
+        assertEquals(BigDecimal.ONE, amountMismatch.differenceAmount());
+        assertEquals(ReconciliationStatus.DATE_MISMATCH, dateMismatch.status());
+    }
+
+    @Test
+    void requiresReviewWhenBothAmountAndDateDifferWithoutReferenceEvidence() {
+        ReconciliationDecision decision = engine.reconcile(
+                List.of(transaction("REF-1", "A-1", "USD", "10", "2026-10-01")),
+                List.of(transaction("TXN-1", "A-1", "USD", "9", "2026-10-03")))
+                .getFirst();
+
+        assertEquals(ReconciliationStatus.REVIEW_REQUIRED, decision.status());
     }
 
     @Test
@@ -80,6 +149,23 @@ class ReconciliationEngineTest {
                 .count());
         assertEquals(1, decisions.stream()
                 .filter(result -> result.status() == ReconciliationStatus.MISSING_IN_BANK)
+                .count());
+        assertEquals(0, decisions.stream()
+                .filter(result -> result.status() == ReconciliationStatus.MATCHED)
+                .count());
+    }
+
+    @Test
+    void doesNotSilentlyMatchDuplicateBusinessFieldsAcrossReferences() {
+        List<ReconciliationDecision> decisions = engine.reconcile(
+                List.of(
+                        transaction("BANK-1", "A-1", "USD", "10", "2026-10-01"),
+                        transaction("BANK-2", "A-1", "USD", "10.00", "2026-10-01")),
+                List.of(transaction("INTERNAL-1", "A-1", "USD", "10", "2026-10-01")));
+
+        assertEquals(3, decisions.size());
+        assertEquals(3, decisions.stream()
+                .filter(result -> result.status() == ReconciliationStatus.DUPLICATE)
                 .count());
         assertEquals(0, decisions.stream()
                 .filter(result -> result.status() == ReconciliationStatus.MATCHED)

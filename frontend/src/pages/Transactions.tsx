@@ -60,6 +60,13 @@ export default function Transactions() {
         />
       </Card>
 
+      {state.error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger">
+          <span>{state.error}</span>
+          <Button type="button" size="sm" variant="outline" onClick={state.reload}>Retry</Button>
+        </div>
+      )}
+
       <TransactionTable state={state} onSelect={handleSelect} />
 
       <TransactionDetails transaction={selected} open={detailsOpen} onOpenChange={setDetailsOpen} />

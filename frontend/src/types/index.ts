@@ -6,6 +6,7 @@ export type ReconciliationStatus =
   | 'DATE_MISMATCH'
   | 'MISSING_IN_BANK'
   | 'MISSING_IN_INTERNAL'
+  | 'REVIEW_REQUIRED'
   | 'DUPLICATE'
   | 'PENDING'
 
@@ -35,6 +36,8 @@ export interface UploadedFile {
   status: UploadStatus
   recordsImported: number
   runId?: string | null
+  jobId?: string
+  jobName?: string
 }
 
 export type RunStatus = 'COMPLETED' | 'PROCESSING' | 'FAILED'

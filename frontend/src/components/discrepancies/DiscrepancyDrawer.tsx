@@ -86,27 +86,39 @@ export function DiscrepancyDrawer({ discrepancy, open, onOpenChange }: Discrepan
   const savedNote = discrepancy.resolutionNote ?? ''
   const dirty = statusDraft !== discrepancy.status || note.trim() !== savedNote
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const trimmed = note.trim()
     const resolutionNote =
       statusDraft === 'RESOLVED' && !trimmed
         ? savedNote || 'Marked as resolved after review.'
         : trimmed
-    updateDiscrepancy(discrepancy.id, { status: statusDraft, resolutionNote })
-    setNote(resolutionNote)
-    toast.success('Discrepancy updated', {
-      description: `${discrepancy.id} is now ${statusLabel(statusDraft).toLowerCase()}.`,
-    })
+    try {
+      await updateDiscrepancy(discrepancy.id, { status: statusDraft, resolutionNote })
+      setNote(resolutionNote)
+      toast.success('Discrepancy updated', {
+        description: `${discrepancy.id} is now ${statusLabel(statusDraft).toLowerCase()}.`,
+      })
+    } catch (error) {
+      toast.error('Could not update discrepancy', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    }
   }
 
-  const handleResolve = () => {
+  const handleResolve = async () => {
     const resolutionNote = note.trim() || savedNote || 'Marked as resolved after review.'
-    updateDiscrepancy(discrepancy.id, { status: 'RESOLVED', resolutionNote })
-    setStatusDraft('RESOLVED')
-    setNote(resolutionNote)
-    toast.success(`${discrepancy.id} marked as resolved`, {
-      description: `${statusLabel(discrepancy.type)} on ${discrepancy.accountId} has been closed.`,
-    })
+    try {
+      await updateDiscrepancy(discrepancy.id, { status: 'RESOLVED', resolutionNote })
+      setStatusDraft('RESOLVED')
+      setNote(resolutionNote)
+      toast.success(`${discrepancy.id} marked as resolved`, {
+        description: `${statusLabel(discrepancy.type)} on ${discrepancy.accountId} has been closed.`,
+      })
+    } catch (error) {
+      toast.error('Could not resolve discrepancy', {
+        description: error instanceof Error ? error.message : 'Please try again.',
+      })
+    }
   }
 
   return (

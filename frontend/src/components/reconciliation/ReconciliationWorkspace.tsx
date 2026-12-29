@@ -27,11 +27,14 @@ function pickDefault(files: UploadedFile[]) {
 
 export function ReconciliationWorkspace() {
   const navigate = useNavigate()
-  const { uploads, settings, startReconciliation } = useWorkspace()
+  const { uploads, jobs, settings, startReconciliation } = useWorkspace()
 
   const selectable = useMemo(
-    () => uploads.filter((upload) => upload.status === 'READY' || upload.status === 'COMPLETED'),
-    [uploads],
+    () => uploads.filter((upload) =>
+      (upload.status === 'READY' || upload.status === 'COMPLETED') &&
+      jobs.some((job) => job.id === upload.jobId && job.status === 'QUEUED'),
+    ),
+    [uploads, jobs],
   )
   const bankFiles = useMemo(() => selectable.filter((upload) => upload.source === 'BANK'), [selectable])
   const internalFiles = useMemo(() => selectable.filter((upload) => upload.source === 'INTERNAL'), [selectable])
@@ -64,9 +67,14 @@ export function ReconciliationWorkspace() {
 
   const handleStart = async () => {
     if (!bankValue || !internalValue) return
+    if (!bankUpload?.jobId || bankUpload.jobId !== internalUpload?.jobId) {
+      toast.error('Files must belong to the same queued job')
+      return
+    }
     setProgress({ open: true, percent: 0 })
     try {
       const { run } = await startReconciliation({
+        jobId: bankUpload.jobId,
         bankUploadId: bankValue,
         internalUploadId: internalValue,
         options: {

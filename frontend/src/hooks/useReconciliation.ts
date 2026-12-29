@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReconciliationResult, ReconciliationRun } from '@/types'
 import { summarizeResults, type ReconciliationSummary } from '@/lib/reconcile'
 import { useWorkspace } from '@/hooks/useWorkspace'
@@ -7,7 +7,7 @@ export type ResultFilter = 'all' | 'matched' | 'mismatched' | 'missing' | 'dupli
 
 const FILTER_STATUSES: Record<Exclude<ResultFilter, 'all'>, ReconciliationResult['status'][]> = {
   matched: ['MATCHED'],
-  mismatched: ['AMOUNT_MISMATCH', 'DATE_MISMATCH'],
+  mismatched: ['AMOUNT_MISMATCH', 'DATE_MISMATCH', 'REVIEW_REQUIRED'],
   missing: ['MISSING_IN_BANK', 'MISSING_IN_INTERNAL'],
   duplicate: ['DUPLICATE'],
 }
@@ -20,14 +20,17 @@ export function matchesResultFilter(result: ReconciliationResult, filter: Result
 }
 
 export function useReconciliation(requestedRunId: string | null) {
-  const { runs, resultsByRun } = useWorkspace()
+  const { runs, resultsByRun, loadResults } = useWorkspace()
   const [statusFilter, setStatusFilterState] = useState<ResultFilter>('all')
   const [search, setSearchState] = useState('')
   const [pageIndex, setPageIndex] = useState(0)
+  const [resultsLoading, setResultsLoading] = useState(false)
+  const [resultsError, setResultsError] = useState<string | null>(null)
+  const [retryVersion, setRetryVersion] = useState(0)
 
-  const latestRunWithResults = useMemo(
-    () => runs.find((run) => run.status === 'COMPLETED' && (resultsByRun[run.id]?.length ?? 0) > 0) ?? null,
-    [runs, resultsByRun],
+  const latestCompletedRun = useMemo(
+    () => runs.find((run) => run.status === 'COMPLETED') ?? null,
+    [runs],
   )
 
   const requestedRun: ReconciliationRun | null = requestedRunId
@@ -35,8 +38,40 @@ export function useReconciliation(requestedRunId: string | null) {
     : null
 
   const runNotFound = Boolean(requestedRunId) && requestedRun === null
-  const activeRun = requestedRun ?? latestRunWithResults
-  const results = activeRun ? resultsByRun[activeRun.id] ?? [] : []
+  const activeRun = requestedRun ?? latestCompletedRun
+  const activeRunId = activeRun?.id
+  const cachedResults = activeRunId ? resultsByRun[activeRunId] : undefined
+
+  useEffect(() => {
+    if (!activeRunId || activeRun?.status !== 'COMPLETED' || cachedResults !== undefined) {
+      setResultsLoading(false)
+      setResultsError(null)
+      return
+    }
+
+    let cancelled = false
+    setResultsLoading(true)
+    setResultsError(null)
+    void loadResults(activeRunId)
+      .catch((error) => {
+        if (!cancelled) {
+          setResultsError(error instanceof Error ? error.message : 'Reconciliation results could not be loaded.')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setResultsLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [activeRun?.status, activeRunId, cachedResults, loadResults, retryVersion])
+
+  const results = cachedResults ?? []
+  const retryResults = useCallback(() => {
+    setResultsError(null)
+    setRetryVersion((version) => version + 1)
+  }, [])
 
   const summary: ReconciliationSummary = useMemo(
     () => ({ comparisons: results.length, ...summarizeResults(results) }),
@@ -47,7 +82,7 @@ export function useReconciliation(requestedRunId: string | null) {
     () => ({
       all: results.length,
       matched: summary.matched,
-      mismatched: summary.amountMismatch + summary.dateMismatch,
+      mismatched: summary.amountMismatch + summary.dateMismatch + summary.reviewRequired,
       missing: summary.missingInBank + summary.missingInInternal,
       duplicate: summary.duplicates,
     }),
@@ -88,7 +123,10 @@ export function useReconciliation(requestedRunId: string | null) {
     activeRun,
     isRequestedRun: Boolean(requestedRun),
     runNotFound,
-    latestRun: latestRunWithResults,
+    latestRun: latestCompletedRun,
+    resultsLoading,
+    resultsError,
+    retryResults,
     results,
     summary,
     filterCounts,

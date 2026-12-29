@@ -116,7 +116,7 @@ export function FileDropzone({ source, file, onSelectFile, onRemove, disabled = 
             >
               Browse files
             </Button>
-            <p className="mt-3 text-[12px] text-muted-foreground">Supported format: CSV · Maximum file size: 10 MB</p>
+            <p className="mt-3 text-[12px] text-muted-foreground">Supported format: CSV · Maximum file size: 25 MiB</p>
           </div>
         )}
       </div>
