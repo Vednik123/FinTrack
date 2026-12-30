@@ -21,7 +21,7 @@ import java.util.UUID;
  * Stores uploaded files under a configured local directory using generated names.
  */
 @ApplicationScoped
-public class LocalFileStorageService {
+public class LocalFileStorageService implements FileStorageProvider {
 
     private final Path uploadDirectory;
     private final long maxFileSizeBytes;
@@ -52,6 +52,7 @@ public class LocalFileStorageService {
      *
      * @return the generated storage key, which is not derived from the client filename
      */
+    @Override
     public String store(Path temporaryFile, long expectedSize) {
         if (temporaryFile == null
                 || !Files.isRegularFile(temporaryFile, LinkOption.NOFOLLOW_LINKS)) {
@@ -103,6 +104,7 @@ public class LocalFileStorageService {
     /**
      * Deletes a previously stored upload after its metadata transaction rolls back.
      */
+    @Override
     public void delete(String storageKey) throws IOException {
         Files.deleteIfExists(resolveStoragePath(getStorageRoot(), storageKey));
     }
@@ -110,6 +112,7 @@ public class LocalFileStorageService {
     /**
      * Resolves a stored CSV key to a regular file beneath the configured root.
      */
+    @Override
     public Path getStoredFilePath(String storageKey) throws IOException {
         Path storageRoot = getStorageRoot();
         Path storedFile = resolveStoragePath(storageRoot, storageKey);

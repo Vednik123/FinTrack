@@ -55,7 +55,7 @@ public class UploadedFileService {
 
     private final UploadedFileRepository fileRepository;
     private final ReconciliationJobRepository jobRepository;
-    private final LocalFileStorageService fileStorageService;
+    private final FileStorageService fileStorageService;
     private final TransactionSynchronizationRegistry transactionRegistry;
     private final CsvParsingService csvParsingService;
     private final TransactionService transactionService;
@@ -64,7 +64,7 @@ public class UploadedFileService {
     public UploadedFileService(
             UploadedFileRepository fileRepository,
             ReconciliationJobRepository jobRepository,
-            LocalFileStorageService fileStorageService,
+            FileStorageService fileStorageService,
             TransactionSynchronizationRegistry transactionRegistry,
             CsvParsingService csvParsingService,
             TransactionService transactionService) {

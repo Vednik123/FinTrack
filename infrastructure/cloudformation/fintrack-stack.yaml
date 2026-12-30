@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 
 Description: >
-  FinTrack AWS infrastructure - networking foundation.
-  Creates VPC, public and private subnets, routing and security groups.
+  FinTrack AWS infrastructure - networking, compute, database, storage,
+  container registries, and IAM resources.
 
 Parameters:
 
@@ -21,6 +21,32 @@ Parameters:
   PrivateSubnet2Cidr:
     Type: String
     Default: 10.0.3.0/24
+
+  DBMasterUsername:
+    Type: String
+    Default: fintrackadmin
+    Description: Master username for the FinTrack PostgreSQL database
+    MinLength: 1
+    MaxLength: 63
+    AllowedPattern: '^[A-Za-z][A-Za-z0-9_]*$'
+    ConstraintDescription: Must start with a letter and contain only letters, numbers, or underscores.
+
+  DBMasterPassword:
+    Type: String
+    Description: Master password for the FinTrack PostgreSQL database
+    MinLength: 12
+    NoEcho: true
+
+  EC2InstanceType:
+    Type: String
+    Default: t4g.small
+    AllowedValues:
+      - t4g.small
+    Description: Cost-effective ARM EC2 instance type for FinTrack
+
+  LatestAmazonLinuxAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
 
 Resources:
 
@@ -163,6 +189,154 @@ Resources:
         - Key: Name
           Value: fintrack-aurora-subnet-group
 
+  FinTrackPostgres:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: postgres
+      EngineVersion: '16.16'
+      DBInstanceIdentifier: fintrack-postgres
+      DBInstanceClass: db.t4g.micro
+      DBName: fintrack_db
+      AllocatedStorage: 20
+      StorageType: gp3
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterPassword
+      DBSubnetGroupName: !Ref AuroraDBSubnetGroup
+      VPCSecurityGroups:
+        - !Ref AuroraSecurityGroup
+      Port: 5432
+      StorageEncrypted: true
+      BackupRetentionPeriod: 1
+      DeletionProtection: false
+      MultiAZ: false
+      PubliclyAccessible: false
+      AutoMinorVersionUpgrade: true
+      EnableIAMDatabaseAuthentication: false
+
+  FinTrackEC2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: FinTrackS3Access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub '${FinTrackUploadBucket.Arn}/*'
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !GetAtt FinTrackUploadBucket.Arn
+        - PolicyName: FinTrackRuntimeParameters
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/fintrack/demo/*'
+  FinTrackEC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref FinTrackEC2Role
+
+  FinTrackEC2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmazonLinuxAmi
+      InstanceType: !Ref EC2InstanceType
+      IamInstanceProfile: !Ref FinTrackEC2InstanceProfile
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds:
+        - !Ref EC2SecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 30
+            DeleteOnTermination: true
+            Encrypted: true
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y docker docker-compose-plugin amazon-cloudwatch-agent
+          systemctl enable --now docker
+          systemctl enable --now amazon-ssm-agent
+          mkdir -p /opt/fintrack
+          chown ec2-user:ec2-user /opt/fintrack
+      Tags:
+        - Key: Name
+          Value: fintrack-ec2
+
+  FinTrackBackendRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: fintrack-backend
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+
+  FinTrackFrontendRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: fintrack-frontend
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+
+  FinTrackUploadBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      Tags:
+        - Key: Name
+          Value: fintrack-uploads
+
 Outputs:
 
   VpcId:
@@ -190,5 +364,37 @@ Outputs:
     Value: !Ref AuroraSecurityGroup
 
   AuroraDBSubnetGroupName:
-    Description: Aurora subnet group
+    Description: PostgreSQL DB subnet group
     Value: !Ref AuroraDBSubnetGroup
+
+  PostgreSQLEndpoint:
+    Description: RDS PostgreSQL endpoint
+    Value: !GetAtt FinTrackPostgres.Endpoint.Address
+
+  PostgreSQLPort:
+    Description: RDS PostgreSQL port
+    Value: !GetAtt FinTrackPostgres.Endpoint.Port
+
+  PostgreSQLDatabaseName:
+    Description: RDS PostgreSQL database name
+    Value: fintrack_db
+
+  EC2InstanceId:
+    Description: FinTrack EC2 instance ID
+    Value: !Ref FinTrackEC2Instance
+
+  EC2PublicIp:
+    Description: FinTrack EC2 public IP address
+    Value: !GetAtt FinTrackEC2Instance.PublicIp
+
+  UploadBucketName:
+    Description: S3 bucket for uploaded transaction files
+    Value: !Ref FinTrackUploadBucket
+
+  BackendRepositoryUri:
+    Description: ECR repository URI for the backend image
+    Value: !GetAtt FinTrackBackendRepository.RepositoryUri
+
+  FrontendRepositoryUri:
+    Description: ECR repository URI for the frontend image
+    Value: !GetAtt FinTrackFrontendRepository.RepositoryUri
