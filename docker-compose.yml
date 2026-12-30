@@ -1,9 +1,9 @@
+
 services:
   postgres:
     image: postgres:17
     container_name: fintrack-postgres
     restart: unless-stopped
-    
 
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -26,5 +26,43 @@ services:
       timeout: 5s
       retries: 5
 
+  backend:
+    image: fintrack-backend:local
+    container_name: fintrack-backend
+    restart: unless-stopped
+
+    env_file:
+      - ./backend/.env
+
+    environment:
+      DB_JDBC_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=UTC
+      FINTRACK_JWT_PUBLIC_KEY_LOCATION: file:///run/fintrack/jwt/jwt-public.pem
+      FINTRACK_JWT_PRIVATE_KEY_LOCATION: file:///run/fintrack/jwt/jwt-private.pem
+      FINTRACK_UPLOAD_DIRECTORY: /deployments/uploads
+
+    ports:
+      - "8080:8080"
+
+    volumes:
+      - ./backend/.local:/run/fintrack/jwt:ro
+      - fintrack_uploads:/deployments/uploads
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    image: fintrack-frontend:local
+    container_name: fintrack-frontend
+    restart: unless-stopped
+
+    ports:
+      - "5173:80"
+
+    depends_on:
+      - backend
+
 volumes:
   fintrack_postgres_data:
+  fintrack_uploads:
